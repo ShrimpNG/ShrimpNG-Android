@@ -4,11 +4,11 @@
 
 `AndroidLibXrayLite/go.mod` replaces `github.com/xtls/xray-core` with `./third_party/xray-core`.
 
-Source used by the bundled AAR: upstream XTLS/Xray-core **v26.10.21**, plain files (no `.git`):
+Source used by the bundled AAR: upstream XTLS/Xray-core **v26.10.31**, plain files (no `.git`):
 
 ```bash
-curl -L https://github.com/XTLS/Xray-core/archive/refs/tags/v26.10.21.tar.gz | tar -xz
-rsync -a --delete Xray-core-26.10.21/ third_party/xray-core/
+curl -L https://github.com/XTLS/Xray-core/archive/refs/tags/v26.10.31.tar.gz | tar -xz
+rsync -a --delete Xray-core-26.10.31/ third_party/xray-core/
 ```
 
 ShrimpNG patch: `FindProcess` / `RegisterAndroidProcessFinder` take an extra `domain` argument
