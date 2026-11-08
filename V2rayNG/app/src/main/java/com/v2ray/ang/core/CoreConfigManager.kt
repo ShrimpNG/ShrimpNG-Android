@@ -379,6 +379,20 @@ object CoreConfigManager {
             LogUtil.w(AppConfig.TAG, "NORMAL resolved outbound '${resolvedOutbound.tag}' has empty resolvedProfiles, skipping")
             return
         }
+        // A raw provider profile as a routing target: copied verbatim, never squeezed through the
+        // outbound model, which drops the "vnext" form providers use (see liftTargetOutbounds).
+        val guid = resolvedOutbound.profileGuid
+        if (!prepend && profile.configType == EConfigType.CUSTOM && guid != null && profile === resolvedOutbound.profile) {
+            val lifted = CoreRawRoutingBuilder.liftTargetOutbounds(guid, profile, resolvedOutbound.tag) ?: return
+            val verbatim = v2rayConfig.verbatimOutbounds
+                ?: mutableMapOf<String, List<JsonObject>>().also { v2rayConfig.verbatimOutbounds = it }
+            verbatim[resolvedOutbound.tag] = lifted
+            v2rayConfig.outbounds.add(
+                V2rayConfig.OutboundBean(tag = resolvedOutbound.tag, protocol = V2rayConfig.VERBATIM_PLACEHOLDER, mux = null)
+            )
+            existingTags.add(resolvedOutbound.tag)
+            return
+        }
         val outbound = convertProfile2Outbound(profile) ?: run {
             LogUtil.w(AppConfig.TAG, "Could not convert NORMAL resolved outbound '${resolvedOutbound.tag}' profile to outbound, skipping")
             return
@@ -532,10 +546,18 @@ object CoreConfigManager {
      * Serialize a runtime configuration into a standard result object.
      */
     private fun toConfigResult(configContext: CoreConfigContext, v2rayConfig: V2rayConfig): ConfigResult {
+        val serialized = JsonUtil.toJsonPretty(v2rayConfig) ?: ""
+        val verbatim = v2rayConfig.verbatimOutbounds
+        val content = if (verbatim.isNullOrEmpty()) serialized else {
+            JsonUtil.parseString(serialized)?.let { json ->
+                CoreRawRoutingBuilder.spliceVerbatimOutbounds(json, verbatim)
+                JsonUtil.toJsonPretty(json)
+            } ?: serialized
+        }
         return ConfigResult(
             status = true,
             guid = configContext.guid,
-            content = JsonUtil.toJsonPretty(v2rayConfig) ?: ""
+            content = content
         )
     }
 

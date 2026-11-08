@@ -3,6 +3,7 @@ package com.v2ray.ang.viewmodel
 import androidx.lifecycle.ViewModel
 import com.v2ray.ang.dto.entities.RulesetItem
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
 
 class RoutingSettingsViewModel : ViewModel() {
@@ -19,12 +20,15 @@ class RoutingSettingsViewModel : ViewModel() {
         if (position in rulesets.indices) {
             rulesets[position] = item
             SettingsManager.saveRoutingRuleset(position, item)
+            SettingsChangeManager.makeRestartService()
         }
     }
 
     fun swap(fromPosition: Int, toPosition: Int) {
         if (fromPosition in rulesets.indices && toPosition in rulesets.indices) {
             SettingsManager.swapRoutingRuleset(fromPosition, toPosition)
+            // First match wins, so the order is part of what the rules mean.
+            SettingsChangeManager.makeRestartService()
         }
     }
 }

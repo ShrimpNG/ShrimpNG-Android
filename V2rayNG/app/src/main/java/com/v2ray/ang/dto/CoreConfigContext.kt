@@ -16,6 +16,8 @@ data class CoreConfigContext(
         val profile: ProfileItem,
         val resolvedProfiles: List<ProfileItem>,
         val resolvedType: CoreResolvedType,
+        /** The GUID of [profile] when it is a routing target; a raw one is lifted by it. */
+        val profileGuid: String? = null,
     )
 
     data class RoutingDomainRule(

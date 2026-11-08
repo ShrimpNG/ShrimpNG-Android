@@ -1,5 +1,6 @@
 package com.v2ray.ang.dto
 
+import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.enums.EConfigType
@@ -21,6 +22,19 @@ data class V2rayConfig(
     var observatory: Any? = null,
     var burstObservatory: Any? = null
 ) {
+
+    /**
+     * Outbounds lifted verbatim from raw provider configs, keyed by the tag of the placeholder
+     * standing in for them in [outbounds] (protocol [VERBATIM_PLACEHOLDER]). The model cannot
+     * hold every shape a provider writes, so they are spliced in only once the config is
+     * serialized. Not part of the JSON itself.
+     */
+    @Transient
+    var verbatimOutbounds: MutableMap<String, List<JsonObject>>? = null
+
+    companion object {
+        const val VERBATIM_PLACEHOLDER = "shrimp-verbatim"
+    }
 
     data class LogBean(
         val access: String? = null,

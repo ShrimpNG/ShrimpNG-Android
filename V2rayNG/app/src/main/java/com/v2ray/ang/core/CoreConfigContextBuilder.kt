@@ -119,11 +119,11 @@ object CoreConfigContextBuilder {
                     processedTags.add(tag)
 
                     try {
-                        val profile = SettingsManager.getServerViaRemarks(tag) ?: run {
+                        val (guid, profile) = SettingsManager.findRoutingTargetProfile(tag) ?: run {
                             LogUtil.w(AppConfig.TAG, "Routing tag '$tag' has no matching profile — will fall back to proxy at routing time")
                             return@forEach
                         }
-                        val resolvedOutbound = resolveOutbound(tag, profile) ?: run {
+                        val resolvedOutbound = resolveOutbound(tag, profile)?.copy(profileGuid = guid) ?: run {
                             LogUtil.w(AppConfig.TAG, "Cannot use profile as routing outbound for tag '$tag' (balancer entries have no single outbound), skipping")
                             return@forEach
                         }

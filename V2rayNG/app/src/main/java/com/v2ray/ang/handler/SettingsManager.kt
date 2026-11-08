@@ -278,6 +278,30 @@ object SettingsManager {
     }
 
     /**
+     * The profile a routing rule's outbound tag names, with its GUID.
+     *
+     * Rules name a profile by its remarks as the picker shows them — trimmed, see
+     * [getRoutingOutboundOptions] — so a profile whose remarks carry stray whitespace is matched
+     * trimmed when nothing matches exactly. Where several profiles share the name, one that can
+     * serve as a single outbound wins over a balancer entry, which the config builders refuse.
+     */
+    fun findRoutingTargetProfile(tag: String?): Pair<String, ProfileItem>? {
+        if (tag.isNullOrBlank()) return null
+        val profiles = decodeAllServerList().mapNotNull { guid -> decodeServerConfig(guid)?.let { guid to it } }
+        return pickRoutingTarget(tag, profiles)
+    }
+
+    /** The matching half of [findRoutingTargetProfile], over (GUID, profile) pairs in list order. */
+    internal fun pickRoutingTarget(tag: String, profiles: List<Pair<String, ProfileItem>>): Pair<String, ProfileItem>? {
+        val exact = profiles.filter { it.second.remarks == tag }
+        val candidates = exact.ifEmpty { profiles.filter { it.second.remarks.trim() == tag.trim() } }
+        return candidates.firstOrNull { !it.second.isBalancerEntry() } ?: candidates.firstOrNull()
+    }
+
+    private fun ProfileItem.isBalancerEntry(): Boolean =
+        configType == EConfigType.CUSTOM && (balancerMemberCount ?: 0) >= 2
+
+    /**
      * One row of the routing-rule outbound picker: the tag a rule would carry, plus the
      * subscription the profile came from.
      */

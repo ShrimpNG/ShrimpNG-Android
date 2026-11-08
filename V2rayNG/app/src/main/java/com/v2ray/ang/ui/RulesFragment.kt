@@ -104,7 +104,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         setupSimpleModeApps()
 
         binding.fabAddRule.setOnClickListener {
-            startActivity(Intent(ownerActivity, RoutingEditActivity::class.java))
+            openRuleEditor(Intent(ownerActivity, RoutingEditActivity::class.java))
         }
         binding.btnRulesMenu.setOnClickListener { showRulesPopupMenu(it) }
     }
@@ -151,10 +151,16 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
                 }
             }
             MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_TRUSTED_WIFI_ENABLED, isChecked)
+            SettingsChangeManager.makeRestartService()
             applyTrustedWifiInputVisibility(isChecked)
         }
         binding.etTrustedWifiSsids.doAfterTextChanged {
-            MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_TRUSTED_WIFI_SSIDS, it?.toString().orEmpty())
+            val ssids = it?.toString().orEmpty()
+            if (ssids == MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_TRUSTED_WIFI_SSIDS).orEmpty()) {
+                return@doAfterTextChanged
+            }
+            MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_TRUSTED_WIFI_SSIDS, ssids)
+            SettingsChangeManager.makeRestartService()
         }
     }
 
@@ -194,6 +200,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
                 AppConfig.PREF_ROUTING_UI_MODE,
                 if (simple) AppConfig.ROUTING_UI_MODE_SIMPLE else AppConfig.ROUTING_UI_MODE_EXPERT
             )
+            SettingsChangeManager.makeRestartService()
             applyUiModeVisibility(simple)
         }
     }
@@ -267,6 +274,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
     /** Persists the shared domain/tag list and keeps every UI that reflects it in sync. */
     private fun onDomainsChanged() {
         MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_SIMPLE_DOMAINS, simpleDomains.joinToString(","))
+        SettingsChangeManager.makeRestartService()
         renderDomainChips()
         syncQuickChipsChecked()
     }
@@ -295,6 +303,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         MaterialAlertDialogBuilder(ownerActivity)
             .setSingleChoiceItems(labels, currentIndex) { dialog, which ->
                 MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_SIMPLE_MODE, modes[which])
+                SettingsChangeManager.makeRestartService()
                 applyModeSummary(modes[which])
                 dialog.dismiss()
             }
@@ -356,9 +365,11 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
 
         binding.switchScenarioRuDirect.setOnCheckedChangeListener { _, isChecked ->
             MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_SCENARIO_RU_DIRECT, isChecked)
+            SettingsChangeManager.makeRestartService()
         }
         binding.switchScenarioVpnServices.setOnCheckedChangeListener { _, isChecked ->
             MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_SCENARIO_VPN_SERVICES, isChecked)
+            SettingsChangeManager.makeRestartService()
         }
     }
 
@@ -666,6 +677,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
             try {
                 val value = routingDomainStrategy[i]
                 MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_DOMAIN_STRATEGY, value)
+                SettingsChangeManager.makeRestartService()
                 binding.tvDomainStrategySummary.text = value
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "Failed to set domain strategy", e)
@@ -680,6 +692,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
                     try {
                         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
                             SettingsManager.resetRoutingRulesetsFromPresets(ownerActivity, i)
+                            SettingsChangeManager.makeRestartService()
                             launch(Dispatchers.Main) {
                                 refreshData()
                                 ownerActivity.toastSuccess(R.string.toast_success)
@@ -708,6 +721,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
                     val result = SettingsManager.resetRoutingRulesets(clipboard)
                     withContext(Dispatchers.Main) {
                         if (result) {
+                            SettingsChangeManager.makeRestartService()
                             refreshData()
                             ownerActivity.toastSuccess(R.string.toast_success)
                         } else {
@@ -746,6 +760,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
                     val result = SettingsManager.resetRoutingRulesets(qrcode)
                     withContext(Dispatchers.Main) {
                         if (result) {
+                            SettingsChangeManager.makeRestartService()
                             refreshData()
                             ownerActivity.toastSuccess(R.string.toast_success)
                         } else {
@@ -764,9 +779,39 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         adapter.notifyDataSetChanged()
     }
 
+    /**
+     * Through MainActivity's launcher, not startActivity: its callback consumes the pending-reload
+     * flag the editor sets, so a new or changed rule reaches a running connection as soon as the
+     * user is back, rather than at the next reconnect.
+     */
+    private fun openRuleEditor(intent: Intent) {
+        ownerActivity.requestActivityLauncher.launch(intent)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        applyPendingChanges()
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (hidden) applyPendingChanges()
+    }
+
+    /**
+     * Everything on this tab shapes the running config, and nothing used to apply it short of a
+     * reconnect: the flag the switches set was consumed only on return from another screen.
+     * Applied when the user leaves the tab, so a run of taps costs one reload, not one each.
+     */
+    private fun applyPendingChanges() {
+        if (SettingsChangeManager.consumeRestartService() && ownerActivity.mainViewModel.isRunning.value == true) {
+            ownerActivity.restartV2Ray()
+        }
+    }
+
     private inner class ActivityAdapterListener : BaseAdapterListener {
         override fun onEdit(guid: String, position: Int) {
-            startActivity(
+            openRuleEditor(
                 Intent(ownerActivity, RoutingEditActivity::class.java)
                     .putExtra("position", position)
             )

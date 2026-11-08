@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.dto.V2rayConfig
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.dto.entities.RulesetItem
 import com.v2ray.ang.enums.EConfigType
@@ -78,6 +79,15 @@ object CoreRawRoutingBuilder {
             emitted.add(rule)
         }
         if (emitted.size() == 0) return 0
+        val count = emitted.size()
+
+        // A domain or protocol is known only through sniffing, and a provider config is free to
+        // sniff nothing, or TLS without QUIC. Without this a rule such as "check-host.net ->
+        // another server" matched nothing whenever the browser came over HTTP/3 — which it does
+        // for any site behind Cloudflare — and the traffic went through the selected server.
+        if (emitted.any { it.asJsonObject.has("domain") || it.asJsonObject.has("protocol") }) {
+            ensureRoutingSniffing(json)
+        }
 
         val routingJson = json.get("routing")?.takeIf { it.isJsonObject }?.asJsonObject
             ?: JsonObject().also { json.add("routing", it) }
@@ -85,8 +95,49 @@ object CoreRawRoutingBuilder {
         existing.forEach { emitted.add(it) }
         routingJson.add("rules", emitted)
 
-        LogUtil.d(AppConfig.TAG, "Raw config: injected ${emitted.size() - existing.size()} user routing rule(s)")
-        return emitted.size() - existing.size()
+        LogUtil.d(AppConfig.TAG, "Raw config: injected $count user routing rule(s)")
+        return count
+    }
+
+    /** Inbounds that carry the device's own traffic, as opposed to DNS or API listeners. */
+    private val TRAFFIC_INBOUND_PROTOCOLS = setOf("socks", "http", "mixed", "tun")
+    private val ROUTING_SNIFF_PROTOCOLS = listOf("http", "tls", "quic")
+
+    /**
+     * Make every traffic inbound of a provider config sniff what domain rules need: TLS, HTTP and
+     * QUIC. An inbound that sniffs nothing gets sniffing for routing only (`routeOnly`), so the
+     * destination the provider's own setup sends on stays as it was; one that already sniffs
+     * just gains the protocols it lacks.
+     */
+    internal fun ensureRoutingSniffing(json: JsonObject) {
+        val inbounds = json.get("inbounds")?.takeIf { it.isJsonArray }?.asJsonArray ?: return
+        for (elem in inbounds) {
+            val inbound = elem.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val protocol = inbound.get("protocol")
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.lowercase()
+            if (protocol !in TRAFFIC_INBOUND_PROTOCOLS) continue
+
+            val existing = inbound.get("sniffing")?.takeIf { it.isJsonObject }?.asJsonObject
+            val enabled = existing?.get("enabled")
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean == true
+            val sniffing = if (existing != null && enabled) {
+                existing
+            } else {
+                JsonObject().also {
+                    it.addProperty("enabled", true)
+                    it.addProperty("routeOnly", true)
+                    inbound.add("sniffing", it)
+                }
+            }
+            val overrides = sniffing.get("destOverride")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?: JsonArray().also { sniffing.add("destOverride", it) }
+            val present = overrides.mapNotNull {
+                it.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+            }.toSet()
+            ROUTING_SNIFF_PROTOCOLS.filter { it !in present }.forEach { overrides.add(it) }
+            // Metadata-only sniffing never reads the TLS or QUIC handshake the names are in.
+            if (sniffing.has("metadataOnly")) sniffing.addProperty("metadataOnly", false)
+        }
     }
 
     /**
@@ -216,48 +267,148 @@ object CoreRawRoutingBuilder {
         }
         // A tag colliding with one of the provider's own outbounds must not be overwritten: that
         // outbound is already what the tag means inside this config.
-        val profile = SettingsManager.getServerViaRemarks(tag) ?: return null
-        val outboundJson = liftOutbound(profile) ?: return null
+        val (guid, profile) = SettingsManager.findRoutingTargetProfile(tag) ?: run {
+            LogUtil.w(AppConfig.TAG, "Routing target '$tag': no profile of that name")
+            return null
+        }
+        val lifted = liftTargetOutbounds(guid, profile, tag) ?: return null
 
-        outboundJson.addProperty("tag", tag)
-        outbounds.add(outboundJson)
+        val present = outbounds.mapNotNull { tagOf(it) }.toMutableSet()
+        lifted.forEach { outbound ->
+            if (present.add(tagOf(outbound).orEmpty())) outbounds.add(outbound)
+        }
         return RuleTarget("outboundTag", tag)
     }
 
     /**
-     * The target profile's outbound, as JSON ready to drop into another config.
+     * The outbounds a routing rule needs to reach [profile] under [tag], as JSON ready to drop
+     * into another config: the profile's own outbound first, then whatever it dials through.
      *
-     * A raw provider profile is copied verbatim out of its stored config rather than parsed into
-     * the app's outbound model and written back. That model describes the flattened shape the app
-     * writes itself — address and port at the top of "settings" — while providers commonly use the
-     * classic "vnext" form, which has nowhere to land and is silently dropped. The result parses
-     * without error and comes out with no server in it, and the core rejects such an outbound
-     * outright: the whole config fails to load and the VPN does not start at all, over one routing
-     * rule. Copying the object untouched sidesteps the question of which shapes are understood.
+     * Used by both config paths. The typed path used to parse a raw profile into the app's
+     * outbound model, which has no place for the classic "vnext"/"servers" form nearly every
+     * provider's JSON uses — the result had no server, was refused, and the rule quietly fell
+     * back to the selected server. That is exactly what a rule "check-host.net -> another server"
+     * looked like from the outside.
+     *
+     * @return null when the profile cannot stand as one outbound (a balancer entry, a config with
+     *   no proxy outbound); the reason is logged.
      */
-    private fun liftOutbound(profile: ProfileItem): JsonObject? {
+    fun liftTargetOutbounds(guid: String, profile: ProfileItem, tag: String): List<JsonObject>? {
         if (profile.configType != EConfigType.CUSTOM) {
-            val outbound = CoreOutboundBuilder.convert(profile) ?: return null
-            return JsonUtil.parseString(JsonUtil.toJson(outbound))?.takeIf { it.isJsonObject }?.asJsonObject
+            val outbound = CoreOutboundBuilder.convert(profile) ?: run {
+                LogUtil.w(AppConfig.TAG, "Routing target '$tag': profile '${profile.remarks}' cannot be built")
+                return null
+            }
+            val json = JsonUtil.parseString(JsonUtil.toJson(outbound))?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: return null
+            json.addProperty("tag", tag)
+            return listOf(json)
         }
 
         // A balancer is a set of outbounds plus the balancer that picks between them; one of its
         // members is not a stand-in for it.
-        if ((profile.balancerMemberCount ?: 0) >= 2) return null
+        if ((profile.balancerMemberCount ?: 0) >= 2) {
+            LogUtil.w(AppConfig.TAG, "Routing target '$tag': '${profile.remarks}' is a balancer, not one server")
+            return null
+        }
+        val raw = MmkvManager.decodeServerRaw(guid)?.let { JsonUtil.parseString(it) }?.takeIf { it.isJsonObject }
+            ?: run {
+                LogUtil.w(AppConfig.TAG, "Routing target '$tag': the config of '${profile.remarks}' is unreadable")
+                return null
+            }
+        return liftOutboundsFromRaw(raw.asJsonObject, tag) ?: run {
+            LogUtil.w(AppConfig.TAG, "Routing target '$tag': '${profile.remarks}' has no proxy outbound")
+            null
+        }
+    }
 
-        val raw = SettingsManager.getCustomServerRawViaRemarks(profile.remarks) ?: return null
-        val outbounds = JsonUtil.parseString(raw)?.takeIf { it.isJsonObject }?.asJsonObject
-            ?.get("outbounds")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
+    /**
+     * Copy a raw config's proxy outbound out under [tag], along with every outbound it dials
+     * through (`streamSettings.sockopt.dialerProxy`, `proxySettings.tag`) — a fragment or a chain
+     * hop the provider put in front of it. Those come along renamed "<tag>/<their tag>", so they
+     * cannot collide with the receiving config's own outbounds, and the references follow.
+     *
+     * Copied verbatim, never parsed into the app's model and written back, so every shape and
+     * field the core understands survives.
+     *
+     * @return the outbounds, the proxy first; null when the config has no proxy outbound.
+     */
+    internal fun liftOutboundsFromRaw(raw: JsonObject, tag: String): List<JsonObject>? {
+        val outbounds = raw.get("outbounds")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?.mapNotNull { it.takeIf { it.isJsonObject }?.asJsonObject } ?: return null
+        val main = outbounds.firstOrNull { isTransport(it) && tagOf(it) == AppConfig.TAG_PROXY }
+            ?: outbounds.firstOrNull { isTransport(it) }
+            ?: return null
+        val byTag = outbounds.filter { !tagOf(it).isNullOrBlank() }.associateBy { tagOf(it)!! }
 
-        val proxy = outbounds.firstOrNull { elem ->
-            val protocol = elem.takeIf { it.isJsonObject }?.asJsonObject?.get("protocol")
-                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
-            protocol != null && EConfigType.entries.any { it.name.equals(protocol, true) }
-        } ?: return null
+        val lifted = mutableListOf<JsonObject>()
+        // Original tag -> tag in the receiving config. Filled before descending, so a cycle in
+        // the references ends instead of recursing forever.
+        val renamed = HashMap<String, String>()
 
-        // Copied, not referenced: the tag is about to be rewritten, and the source config is
-        // shared with whatever else reads it.
-        return proxy.deepCopy().asJsonObject
+        fun copy(original: JsonObject, newTag: String) {
+            val outbound = original.deepCopy()
+            outbound.addProperty("tag", newTag)
+            lifted.add(outbound)
+            for ((holderPath, field) in DIALER_REFERENCES) {
+                val holder = holderPath.fold(outbound as JsonObject?) { obj, key ->
+                    obj?.get(key)?.takeIf { it.isJsonObject }?.asJsonObject
+                } ?: continue
+                val ref = holder.get(field)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                    ?: continue
+                val target = renamed[ref] ?: byTag[ref]?.let { dependency ->
+                    "$tag/$ref".also {
+                        renamed[ref] = it
+                        copy(dependency, it)
+                    }
+                } ?: continue
+                holder.addProperty(field, target)
+            }
+        }
+
+        tagOf(main)?.takeIf { it.isNotBlank() }?.let { renamed[it] = tag }
+        copy(main, tag)
+        return lifted
+    }
+
+    /** Where one outbound names another it has to dial through: path to the holder, then the field. */
+    private val DIALER_REFERENCES = listOf(
+        listOf("streamSettings", "sockopt") to "dialerProxy",
+        listOf("proxySettings") to "tag",
+    )
+
+    /**
+     * Put outbounds lifted for the typed config path in place of their placeholders (protocol
+     * [V2rayConfig.VERBATIM_PLACEHOLDER]): each target where its placeholder stood, whatever it
+     * dials through after everything else. A placeholder with nothing to put in is removed: the
+     * core refuses a config with an unknown protocol, and a rule naming a missing tag only falls
+     * back to the default route.
+     */
+    internal fun spliceVerbatimOutbounds(json: JsonObject, verbatim: Map<String, List<JsonObject>>) {
+        val outbounds = json.get("outbounds")?.takeIf { it.isJsonArray }?.asJsonArray ?: return
+        val spliced = JsonArray()
+        val dependencies = mutableListOf<JsonObject>()
+        for (element in outbounds) {
+            val placeholder = element.takeIf { it.isJsonObject }?.asJsonObject?.get("protocol")
+                ?.takeIf { it.isJsonPrimitive }?.asString == V2rayConfig.VERBATIM_PLACEHOLDER
+            if (!placeholder) {
+                spliced.add(element)
+                continue
+            }
+            val lifted = verbatim[tagOf(element)]?.takeIf { it.isNotEmpty() } ?: continue
+            spliced.add(lifted.first())
+            dependencies.addAll(lifted.drop(1))
+        }
+        val present = spliced.mapNotNull { tagOf(it) }.toMutableSet()
+        dependencies.forEach { if (present.add(tagOf(it).orEmpty())) spliced.add(it) }
+        json.add("outbounds", spliced)
+    }
+
+    private fun isTransport(outbound: JsonObject): Boolean {
+        val protocol = outbound.get("protocol")
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.lowercase()
+            ?: return false
+        return protocol !in NON_PROXY_PROTOCOLS
     }
 
     /**

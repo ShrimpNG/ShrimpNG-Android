@@ -22,6 +22,7 @@ import com.v2ray.ang.dto.entities.RulesetItem
 import com.v2ray.ang.extension.nullIfBlank
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastSuccess
+import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
@@ -149,6 +150,7 @@ class RoutingEditActivity : BaseActivity() {
         }
 
         SettingsManager.saveRoutingRuleset(position, rulesetItem)
+        SettingsChangeManager.makeRestartService()
         toastSuccess(R.string.toast_success)
         finish()
         return true
@@ -161,6 +163,7 @@ class RoutingEditActivity : BaseActivity() {
                 .setPositiveButton(android.R.string.ok) { _, _ ->
                     lifecycleScope.launch(Dispatchers.IO) {
                         SettingsManager.removeRoutingRuleset(position)
+                        SettingsChangeManager.makeRestartService()
                         launch(Dispatchers.Main) {
                             finish()
                         }
