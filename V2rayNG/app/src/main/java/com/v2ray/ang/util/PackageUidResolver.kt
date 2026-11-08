@@ -12,7 +12,12 @@ object PackageUidResolver {
 
     // Reverse of [packageUidCache]. Filled by direct getPackagesForUid lookups and by
     // [warmReverseCache]; the forward cache alone is almost always empty for journal UIDs.
-    private val uidPackageCache = ConcurrentHashMap<Int, String?>()
+    private val uidPackageCache = ConcurrentHashMap<Int, String>()
+
+    // UIDs the system knows no package for (the DNS resolver's, isolated processes). Kept apart:
+    // a ConcurrentHashMap refuses null values, and storing one threw out of the journal's flush,
+    // dropping every connection in the batch, each time this UID came round again.
+    private val uidsWithoutPackage = ConcurrentHashMap.newKeySet<Int>()
 
     val packageUidMap: Map<String, String>
         get() = packageUidCache
@@ -47,20 +52,19 @@ object PackageUidResolver {
             1000 -> return "android"
         }
         uidPackageCache[uid]?.let { return it }
+        if (uid in uidsWithoutPackage) return null
         packageUidCache.entries.firstOrNull { it.value == uid.toString() }?.key?.let { pkg ->
             uidPackageCache[uid] = pkg
             return pkg
         }
-        return try {
-            val pkgs = context.packageManager.getPackagesForUid(uid)
-            val name = pkgs?.firstOrNull()
-            uidPackageCache[uid] = name
-            name
+        val name = try {
+            context.packageManager.getPackagesForUid(uid)?.firstOrNull()
         } catch (e: Exception) {
             LogUtil.w(AppConfig.TAG, "PackageUidResolver: getPackagesForUid($uid) failed", e)
-            uidPackageCache[uid] = null
             null
         }
+        if (name != null) uidPackageCache[uid] = name else uidsWithoutPackage.add(uid)
+        return name
     }
 
     /** Prefills both caches from installed apps so the first journal flush is cheaper. */

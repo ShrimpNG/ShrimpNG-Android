@@ -1,7 +1,9 @@
 package com.v2ray.ang.handler
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,12 +12,12 @@ import java.lang.ref.WeakReference
 
 /**
  * Puts the disguise back up on its own. Once the app has been in the background for
- * [LOCK_DELAY_MS], every client screen is dropped along with its task, so returning to the app
- * — whether from the launcher or from Recents — starts at the calculator again rather than
- * wherever the user left off.
+ * [LOCK_DELAY_MS], every client screen is dropped and the app's tasks are removed, so returning
+ * to the app — whether from the launcher or from Recents — starts at the calculator again rather
+ * than wherever the user left off.
  *
- * Removing the task also clears the Recents thumbnail, which would otherwise show the client's UI
- * to anyone flicking through open apps.
+ * Removing the tasks also clears their Recents thumbnails, which would otherwise show the client's
+ * UI to anyone flicking through open apps; until then client screens give Recents no picture.
  *
  * Only the UI is affected: the VPN service is a separate component and keeps running throughout.
  */
@@ -52,7 +54,15 @@ object DecoyAutoLock {
                 clientActivities.removeAll { it.get() == null || it.get() === activity }
             }
 
-            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) {
+                // Recents keeps a picture of the screen an app was left on, under the
+                // calculator's name. Client screens give it none while the disguise is up, which
+                // also covers the time before the lock below comes round.
+                if (activity !is DecoyCalculatorActivity && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    activity.setRecentsScreenshotEnabled(!DecoyManager.isActive())
+                }
+            }
+
             override fun onActivityPaused(activity: Activity) = Unit
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
         })
@@ -76,9 +86,10 @@ object DecoyAutoLock {
         }
         // Same for the history of connections: which servers, when, from which subscription.
         live.firstOrNull()?.let { SessionLogStore.wipe(it.applicationContext) }
-        // finishAndRemoveTask on any one of them takes the whole task, Recents entry included;
-        // the rest are finished individually in case they sit in a task of their own.
-        live.firstOrNull()?.finishAndRemoveTask()
-        live.drop(1).forEach { it.finish() }
+        // Every task of the app goes, Recents entries and their pictures included. Finishing
+        // the client screens is not enough: opened from the calculator they sit on top of it in
+        // one task, and that task stayed in Recents with the client's last screen as its picture.
+        live.firstOrNull()?.getSystemService(ActivityManager::class.java)?.appTasks?.forEach { it.finishAndRemoveTask() }
+        live.filterNot { it.isFinishing }.forEach { it.finish() }
     }
 }
