@@ -198,6 +198,10 @@ object RootProxyManager {
     private fun buildHevConfig(socksPort: Int, ipv6: Boolean): String {
         val v4 = AppConfig.ROOT_TUN_ADDR_V4.substringBefore("/")
         val v6 = AppConfig.ROOT_TUN_ADDR_V6.substringBefore("/")
+        // The same credentials the core's SOCKS inbound demands (CoreConfigManager.configureInbounds);
+        // without them every connection hev makes is refused once a username is set.
+        val socksUsername = SettingsManager.getSocksUsername()?.replace("'", "''")
+        val socksPassword = SettingsManager.getSocksPassword()?.replace("'", "''")
         return buildString {
             appendLine("tunnel:")
             appendLine("  name: '$TUN'")
@@ -210,6 +214,10 @@ object RootProxyManager {
             appendLine("  address: '${AppConfig.LOOPBACK}'")
             appendLine("  udp: 'udp'")
             appendLine("  tcp-fastopen: true")
+            if (socksUsername != null && socksPassword != null) {
+                appendLine("  username: '$socksUsername'")
+                appendLine("  password: '$socksPassword'")
+            }
         }
     }
 
