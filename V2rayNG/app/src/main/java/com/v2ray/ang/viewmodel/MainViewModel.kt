@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.AssetManager
+import android.os.IBinder
+import android.os.RemoteException
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
@@ -69,8 +71,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     override fun onCleared() {
         getApplication<AngApplication>().unregisterReceiver(mMsgReceiver)
+        watchService(null)
         LogUtil.i(AppConfig.TAG, "Main ViewModel is cleared")
         super.onCleared()
+    }
+
+    /** The service process's token from its last "running" message, see [MessageUtil.aliveToken]. */
+    private var serviceToken: IBinder? = null
+
+    /**
+     * The service process died without a word (a low-memory kill, a crash): the tunnel went with
+     * it, so "connected" must not stay on screen while traffic goes out directly.
+     */
+    private val serviceDeath = IBinder.DeathRecipient {
+        LogUtil.w(AppConfig.TAG, "Main ViewModel: the service process died")
+        isRunning.postValue(false)
+    }
+
+    /** Hear of the death of the process behind [token]; null stops listening. Main thread only. */
+    private fun watchService(token: IBinder?) {
+        if (token === serviceToken) return
+        serviceToken?.unlinkToDeath(serviceDeath, 0)
+        serviceToken = null
+        if (token == null) return
+        try {
+            token.linkToDeath(serviceDeath, 0)
+            serviceToken = token
+        } catch (e: RemoteException) {
+            // Died between saying it runs and this line.
+            isRunning.value = false
+        }
     }
 
     /**
@@ -406,6 +436,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (intent?.getIntExtra("key", 0)) {
                 AppConfig.MSG_STATE_RUNNING -> {
                     isRunning.value = true
+                    watchService(MessageUtil.aliveToken(intent))
                 }
 
                 AppConfig.MSG_STATE_NOT_RUNNING -> {
@@ -416,6 +447,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // The toast is raised by the service, which is present on every path; showing
                     // it here too would double it up whenever the app happens to be open.
                     isRunning.value = true
+                    watchService(MessageUtil.aliveToken(intent))
                 }
 
                 AppConfig.MSG_STATE_START_FAILURE -> {

@@ -22,9 +22,9 @@ import java.io.File
  *
  * All rules live in dedicated chains ([AppConfig.ROOT_IPTABLES_CHAIN] in the mangle
  * table, [AppConfig.ROOT_FWD_CHAIN] for LAN sharing) plus a dedicated routing table, so
- * [teardown] is a clean, bounded flush. Teardown runs before every setup (to clear stale
- * rules) and on every stop path — leaving rules behind after the core dies would break
- * the device's connectivity.
+ * [teardown] is a clean, bounded flush. Teardown runs before every setup that changes anything
+ * (to clear stale rules) and on every stop path — leaving rules behind after the core dies would
+ * break the device's connectivity. A setup identical to the one in force is left in place.
  */
 object RootProxyManager {
 
@@ -34,6 +34,10 @@ object RootProxyManager {
     private const val PRIORITY = AppConfig.ROOT_RULE_PRIORITY
     private const val FWMARK = AppConfig.ROOT_FWMARK
     private const val MARK = AppConfig.ROOT_MARK_ROUTE
+
+    /** The tunnel part of the setup in force (firewall chains aside); null when none is. */
+    @Volatile
+    private var installedTunnel: String? = null
 
     // Local / private / multicast destinations that must never be proxied.
     private val bypassCidrs = listOf(
@@ -48,15 +52,33 @@ object RootProxyManager {
     )
 
     fun start(context: Context): Boolean {
+        val tunnel = buildTun2socksSetup(context) ?: return false
+        if (tunnel == installedTunnel && isTunnelAlive(context)) {
+            // Same tunnel and marking as the ones in place, as after a server switch. Taking them
+            // down to put them back left the device without rules until the helper came up again
+            // (half a second and more), and its traffic went out directly meanwhile. Only the
+            // firewall's chains follow the config the core was just started with.
+            RootFirewall.reinstall(context)
+            return true
+        }
         teardown(context)
-        val script = buildTun2socksSetup(context) ?: return false
+        // The firewall's own chains, last: best effort, like IPv6 in the tunnel part.
+        val firewall = RootFirewall.currentPlan()
+        val script = if (firewall == null) tunnel else tunnel + RootFirewall.buildSetup(firewall, context.applicationInfo.uid)
         val result = RootShell.runScript(context, "setup_rules.sh", script)
         if (!result.success) {
             LogUtil.e(AppConfig.TAG, "RootProxyManager: setup failed, rolling back:\n${result.output}")
             teardown(context)
             return false
         }
+        installedTunnel = tunnel
         return true
+    }
+
+    /** The helper still runs and its interface is still there, so rules pointing at it work. */
+    private fun isTunnelAlive(context: Context): Boolean {
+        val pidFile = File(File(context.filesDir, AppConfig.ROOT_RUNTIME_DIR), "tun2socks.pid").absolutePath
+        return RootShell.exec("ip link show $TUN >/dev/null 2>&1 && kill -0 \$(cat '$pidFile') 2>/dev/null").success
     }
 
     /**
@@ -86,6 +108,7 @@ object RootProxyManager {
     }
 
     private fun teardown(context: Context) {
+        installedTunnel = null
         RootShell.runScript(context, "teardown_rules.sh", buildTeardown(context))
     }
 
@@ -189,8 +212,6 @@ object RootProxyManager {
                     append(buildV6Blackhole(appUid, perAppEnabled, bypassApps, selectedUids, directUids))
                 }
             }
-            // The firewall's own chains, last: best effort, like IPv6 above.
-            firewall?.let { append(RootFirewall.buildSetup(it, appUid)) }
         }
     }
 

@@ -146,9 +146,9 @@ class CoreRootService : Service(), ServiceControl {
     /**
      * The rules stay as they are across a plain reload: the tunnel helper reconnects to the same
      * local port on its own. Only the firewall's chains are redone, since the config they go with
-     * was rebuilt — the network may have changed kind, apps may have moved. A refresh reinstalls
-     * everything, since the settings it is built from — apps, IPv6, sharing, the port — may have
-     * changed.
+     * was rebuilt — the network may have changed kind, apps may have moved. A refresh hands
+     * everything to [RootProxyManager.start], since the settings it is built from — apps, IPv6,
+     * sharing, the port — may have changed; it replaces the tunnel only if they did.
      */
     override fun onCoreReloaded(refresh: Boolean) {
         if (!refresh) {
