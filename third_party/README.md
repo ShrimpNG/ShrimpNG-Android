@@ -11,10 +11,12 @@ curl -L https://github.com/XTLS/Xray-core/archive/refs/tags/v26.10.31.tar.gz | t
 rsync -a --delete Xray-core-26.10.31/ third_party/xray-core/
 ```
 
-ShrimpNG patch: `FindProcess` / `RegisterAndroidProcessFinder` take an extra `domain` argument
-filled from `ctx.GetTargetDomain()` (in `app/router/condition.go` and the Lua `findProcess` helper in
-`app/router/lua.go`), so the connection journal can store sniffed hostnames instead of PTR guesses.
-Every platform's `FindProcess` and the tests calling it carry the extra argument.
+ShrimpNG patch: `FindProcess` / `RegisterAndroidProcessFinder` take two extra arguments: `domain`,
+filled from `ctx.GetTargetDomain()`, so the connection journal can store sniffed hostnames instead of
+PTR guesses; and `localPort`, from `ctx.GetLocalPort()`, the port the connection reached the inbound
+on, which tells apart the per-app redirected connections of the root-mode firewall. Both are passed
+in `app/router/condition.go` and the Lua `findProcess` helper in `app/router/lua.go`.
+Every platform's `FindProcess` and the tests calling it carry the extra arguments.
 
 Earlier ShrimpNG patches that upstream has since taken over, no longer carried:
 - QUIC sniffer skipping zero padding after a packet (Firefox/neqo Initial datagrams). Upstream's

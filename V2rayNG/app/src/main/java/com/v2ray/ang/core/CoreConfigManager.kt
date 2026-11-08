@@ -19,6 +19,7 @@ import com.v2ray.ang.handler.FingerprintManager
 import com.v2ray.ang.handler.GeoRuleGuard
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.root.RootFirewall
 import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
@@ -60,6 +61,20 @@ object CoreConfigManager {
                 errorMessage = "Failed to get V2ray config: ${e.message ?: e.javaClass.simpleName}"
             )
         }
+    }
+
+    /**
+     * The configuration the core is started with: [getV2rayConfig] plus what only a running
+     * connection has — root mode's firewall inbound, on the ports the core is about to listen on.
+     * Kept out of [getV2rayConfig], which also serves exports and has to stay free of it.
+     */
+    fun getV2rayConfigForCore(context: Context, guid: String): ConfigResult {
+        val result = getV2rayConfig(context, guid)
+        val plan = RootFirewall.prepare(context) ?: return result
+        if (!result.status || plan.portByUid.isEmpty()) return result
+        val json = JsonUtil.parseString(result.content)?.takeIf { it.isJsonObject }?.asJsonObject ?: return result
+        RootFirewall.attachTo(json, plan)
+        return JsonUtil.toJsonPretty(json)?.let { result.copy(content = it) } ?: result
     }
 
     /**
@@ -108,7 +123,8 @@ object CoreConfigManager {
         // common case where there is nothing to add.
         val hasUserRoutingRules = CoreRawRoutingBuilder.hasEnabledUserRules()
         val speedEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) == true
-        if (!needTun() && !onTrustedWifi && !hasUserRoutingRules && fingerprintOverride == null && !speedEnabled) {
+        val firewall = SettingsManager.isFirewallEffective()
+        if (!needTun() && !onTrustedWifi && !hasUserRoutingRules && fingerprintOverride == null && !speedEnabled && !firewall) {
             return result
         }
 
@@ -128,10 +144,15 @@ object CoreConfigManager {
         }
 
         // Prepended before the trusted-Wi-Fi override so a blocked app is blocked either way.
-        // The firewall requires the Xray tun backend, so needTun() is necessarily true here and
-        // the early return above can't have skipped us.
-        if (SettingsManager.isFirewallEffective()) {
+        // In VPN mode the firewall requires the Xray tun backend, so needTun() is true here; in
+        // root mode it works without one (RootFirewall), which the early return above allows for.
+        if (firewall) {
             CoreFirewallBuilder.injectInto(json, context)
+            if (SettingsManager.isRootMode()) {
+                // Global domain rules are judged on whatever reaches the provider's SOCKS inbound,
+                // which may sniff nothing at all.
+                CoreRawRoutingBuilder.ensureRoutingSniffing(json)
+            }
         }
 
         if (onTrustedWifi) {

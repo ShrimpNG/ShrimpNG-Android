@@ -360,6 +360,10 @@ object AppConfig {
     const val ROOT_V6_PRE_CHAIN = "V2RAY_NG6_PRE" // ip6tables mangle/PREROUTING chain: mark forwarded clients' IPv6 into the tun
     const val ROOT_LAN_DNS = "1.1.1.1"          // fallback resolver for tethered clients when no plain-IPv4 DNS is configured
     const val ROOT_OOM_SCORE = "-1000"          // oom_score_adj that makes the LMK never kill us
+    const val ROOT_FW_CHAIN = "V2RAY_NG_FW"     // filter/OUTPUT chain (both families): the firewall's app statuses and IP rules in root mode
+    const val ROOT_FW_NAT_CHAIN = "V2RAY_NG_FW_NAT" // nat/OUTPUT chain: TCP of the apps the core must tell apart, redirected per app
+    const val ROOT_FW_PORT_BASE = 38100         // first port of the per-app redirect inbound (one port per app, on loopback)
+    const val TAG_ROOT_FW_INBOUND = "shrimp-fw-redirect"
 
     /** hev-sock5-tunnel read-write-timeout value */
     const val HEVTUN_RW_TIMEOUT = "300,60"

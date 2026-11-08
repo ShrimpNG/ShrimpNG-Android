@@ -31,6 +31,7 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
+import com.v2ray.ang.root.RootFirewall
 import com.v2ray.ang.root.RootManager
 import com.v2ray.ang.service.CoreProxyOnlyService
 import com.v2ray.ang.service.CoreRootService
@@ -378,7 +379,7 @@ object CoreServiceManager {
             )
 
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
-        val result = CoreConfigManager.getV2rayConfig(service, guid)
+        val result = CoreConfigManager.getV2rayConfigForCore(service, guid)
         LogUtil.d(AppConfig.TAG, result.content)
         if (!result.status) {
             error(result.errorMessage.ifBlank { "Failed to get V2Ray config" })
@@ -760,7 +761,7 @@ object CoreServiceManager {
         // Rebuilt rather than reused: settings may have changed, and this is also what re-resolves
         // the server's address, which is pinned into the config at build time and may itself be
         // what went stale.
-        val result = CoreConfigManager.getV2rayConfig(service, guid)
+        val result = CoreConfigManager.getV2rayConfigForCore(service, guid)
         if (!result.status) {
             LogUtil.e(AppConfig.TAG, "Restart ($reason): config rebuild failed, keeping the running core: ${result.errorMessage}")
             if (refresh) {
@@ -986,7 +987,22 @@ object CoreServiceManager {
             destIP: String,
             destPort: Long,
             domain: String,
+            localPort: Long,
         ): Long {
+            // Root mode: Android names a connection's owner only to the active VPN app, so the
+            // firewall redirects the TCP it must attribute to a port per app instead.
+            if (RootFirewall.active) {
+                val uid = RootFirewall.uidForLocalPort(localPort.toInt()) ?: return -1L
+                ConnectionLogRecorder.offer(
+                    network = network,
+                    srcPort = srcPort.toInt(),
+                    destIp = destIP,
+                    destPort = destPort.toInt(),
+                    uid = uid,
+                    domain = domain,
+                )
+                return uid.toLong()
+            }
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1L
             if (cm == null) return -1L
             val proto = when (network) {

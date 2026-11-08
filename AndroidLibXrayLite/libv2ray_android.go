@@ -18,8 +18,10 @@ type ProcessFinder interface {
 	// destIP: Destination IP address
 	// destPort: Destination port
 	// domain: Sniffed/routing target hostname when available (may be empty)
+	// localPort: Port the connection reached the inbound on (0 if unknown); in root mode a
+	//   connection redirected per app arrives on that app's own port
 	// Returns the UID of the owning process, or -1 if not found.
-	FindProcessByConnection(network, srcIP string, srcPort int, destIP string, destPort int, domain string) int
+	FindProcessByConnection(network, srcIP string, srcPort int, destIP string, destPort int, domain string, localPort int) int
 }
 
 // RegisterProcessFinder registers an Android process finder with Xray-core,
@@ -32,7 +34,7 @@ func (x *CoreController) RegisterProcessFinder(finder ProcessFinder) {
 		return
 	}
 
-	corenet.RegisterAndroidProcessFinder(func(network, srcIP string, srcPort uint16, destIP string, destPort uint16, domain string) (uid int, name string, path string, err error) {
+	corenet.RegisterAndroidProcessFinder(func(network, srcIP string, srcPort uint16, destIP string, destPort uint16, domain string, localPort uint16) (uid int, name string, path string, err error) {
 		// getConnectionOwnerUid only works for established connections,
 		// so if dest is missing, it likely means the connection is not fully established yet.
 		// In that case, we can return an error to indicate that the process cannot be determined at this time.
@@ -45,7 +47,7 @@ func (x *CoreController) RegisterProcessFinder(finder ProcessFinder) {
 				uid, name, path, err = 0, "", "", fmt.Errorf("processFinder panic: %v", r)
 			}
 		}()
-		uid = finder.FindProcessByConnection(network, srcIP, int(srcPort), destIP, int(destPort), domain)
+		uid = finder.FindProcessByConnection(network, srcIP, int(srcPort), destIP, int(destPort), domain, int(localPort))
 		return uid, fmt.Sprintf("%d", uid), "", nil
 	})
 }

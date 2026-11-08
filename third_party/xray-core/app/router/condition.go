@@ -371,7 +371,7 @@ func (m *ProcessNameMatcher) Apply(ctx routing.Context) bool {
 
 	// Pass sniffed/routing hostname so Android clients can journal the real target
 	// (not just the destination IP or a later PTR guess).
-	pid, name, absPath, err := net.FindProcess(network, srcIP, uint16(srcPort), dstIP, uint16(dstPort), ctx.GetTargetDomain())
+	pid, name, absPath, err := net.FindProcess(network, srcIP, uint16(srcPort), dstIP, uint16(dstPort), ctx.GetTargetDomain(), uint16(ctx.GetLocalPort()))
 	if err != nil {
 		if err != net.ErrNotLocal {
 			errors.LogError(context.Background(), "Unables to find local process name: ", err)

@@ -49,7 +49,7 @@ const (
 	darwinSocketExactMatch
 )
 
-func FindProcess(network, srcIP string, srcPort uint16, destIP string, destPort uint16, domain string) (PID int, Name string, AbsolutePath string, err error) {
+func FindProcess(network, srcIP string, srcPort uint16, destIP string, destPort uint16, domain string, localPort uint16) (PID int, Name string, AbsolutePath string, err error) {
 	isLocal, err := IsLocal(net.ParseIP(srcIP))
 	if err != nil {
 		return 0, "", "", errors.New("failed to determine if address is local: ", err)

@@ -45,7 +45,7 @@ func TestFindProcessDarwinTCP(t *testing.T) {
 	local := conn.LocalAddr().(*stdnet.TCPAddr)
 	remote := conn.RemoteAddr().(*stdnet.TCPAddr)
 
-	pid, name, path, err := FindProcess("tcp", local.IP.String(), uint16(local.Port), remote.IP.String(), uint16(remote.Port), "")
+	pid, name, path, err := FindProcess("tcp", local.IP.String(), uint16(local.Port), remote.IP.String(), uint16(remote.Port), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestFindProcessDarwinTCPIPv4Mapped(t *testing.T) {
 	}
 	localPort := local.(*unix.SockaddrInet6).Port
 
-	pid, name, path, err := FindProcess("tcp", "127.0.0.1", uint16(localPort), "127.0.0.1", uint16(listenerAddr.Port), "")
+	pid, name, path, err := FindProcess("tcp", "127.0.0.1", uint16(localPort), "127.0.0.1", uint16(listenerAddr.Port), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestFindProcessDarwinUDP(t *testing.T) {
 
 	local := conn.LocalAddr().(*stdnet.UDPAddr)
 
-	pid, name, path, err := FindProcess("udp", local.IP.String(), uint16(local.Port), "", 0, "")
+	pid, name, path, err := FindProcess("udp", local.IP.String(), uint16(local.Port), "", 0, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestFindProcessDarwinUDP(t *testing.T) {
 }
 
 func TestFindProcessDarwinNonLocal(t *testing.T) {
-	_, _, _, err := FindProcess("tcp", "203.0.113.1", 80, "", 0, "")
+	_, _, _, err := FindProcess("tcp", "203.0.113.1", 80, "", 0, "", 0)
 	if err != ErrNotLocal {
 		t.Fatalf("expected ErrNotLocal, got %v", err)
 	}
@@ -133,7 +133,7 @@ func TestFindProcessDarwinUnsupportedNetwork(t *testing.T) {
 		}
 	}()
 
-	_, _, _, _ = FindProcess("icmp", "127.0.0.1", 0, "", 0, "")
+	_, _, _, _ = FindProcess("icmp", "127.0.0.1", 0, "", 0, "", 0)
 }
 
 func assertCurrentProcess(t *testing.T, pid int, name string, path string) {
@@ -195,7 +195,7 @@ func TestFindProcessDarwinTCPWithoutDestination(t *testing.T) {
 	defer serverConn.Close()
 
 	local := conn.LocalAddr().(*stdnet.TCPAddr)
-	pid, name, path, err := FindProcess("tcp", local.IP.String(), uint16(local.Port), "", 0, "")
+	pid, name, path, err := FindProcess("tcp", local.IP.String(), uint16(local.Port), "", 0, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestFindProcessDarwinTCPWithDifferentDestination(t *testing.T) {
 	defer serverConn.Close()
 
 	local := conn.LocalAddr().(*stdnet.TCPAddr)
-	pid, name, path, err := FindProcess("tcp", local.IP.String(), uint16(local.Port), "203.0.113.10", 443, "")
+	pid, name, path, err := FindProcess("tcp", local.IP.String(), uint16(local.Port), "203.0.113.10", 443, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

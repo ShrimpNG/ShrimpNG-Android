@@ -251,7 +251,7 @@ func TestFindProcess(t *testing.T) {
 				tc.modify(ctx)
 			}
 			called := false
-			pid, name, path, err := findProcess(ctx, func(network, source string, sourcePort uint16, target string, targetPort uint16, domain string) (int, string, string, error) {
+			pid, name, path, err := findProcess(ctx, func(network, source string, sourcePort uint16, target string, targetPort uint16, domain string, localPort uint16) (int, string, string, error) {
 				called = true
 				if network != tc.network || source != "127.0.0.2" || sourcePort != 1234 || target != tc.target || targetPort != tc.targetPort {
 					t.Fatalf("endpoints = %s %s:%d -> %s:%d", network, source, sourcePort, target, targetPort)

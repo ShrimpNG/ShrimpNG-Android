@@ -151,7 +151,7 @@ func readLuaRouteResult(L *lua.LState) (string, string, error) {
 	return outboundTag, ruleTag, nil
 }
 
-type processFinder func(string, string, uint16, string, uint16, string) (int, string, string, error)
+type processFinder func(string, string, uint16, string, uint16, string, uint16) (int, string, string, error)
 
 func findProcess(ctx routing.Context, finder processFinder) (int, string, string, error) {
 	sources := ctx.GetSourceIPs()
@@ -171,5 +171,5 @@ func findProcess(ctx routing.Context, finder processFinder) (int, string, string
 	if targets := ctx.GetTargetIPs(); len(targets) > 0 {
 		targetIP, targetPort = targets[0].String(), uint16(ctx.GetTargetPort())
 	}
-	return finder(network, sources[0].String(), uint16(ctx.GetSourcePort()), targetIP, targetPort, ctx.GetTargetDomain())
+	return finder(network, sources[0].String(), uint16(ctx.GetSourcePort()), targetIP, targetPort, ctx.GetTargetDomain(), uint16(ctx.GetLocalPort()))
 }

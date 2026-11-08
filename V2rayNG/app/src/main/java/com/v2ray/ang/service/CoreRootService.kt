@@ -3,17 +3,23 @@ package com.v2ray.ang.service
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.core.CoreServiceManager
+import com.v2ray.ang.handler.FirewallManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.root.RootFirewall
 import com.v2ray.ang.root.RootProxyManager
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.MyContextWrapper
+import com.v2ray.ang.util.NetworkMeteredUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -69,12 +75,14 @@ class CoreRootService : Service(), ServiceControl {
                 // Rules left over from a run that died with them installed would cut the device
                 // off; nothing else of this start exists yet but what the failed start registered.
                 RootProxyManager.stop(this)
+                RootFirewall.clear()
                 CoreServiceManager.stopCoreLoop()
                 stopSelf()
                 return START_NOT_STICKY
             }
             active = true
             installRules()
+            watchNetwork(true)
         }
 
         return START_STICKY
@@ -115,7 +123,9 @@ class CoreRootService : Service(), ServiceControl {
             setupJob = null
             // Remove routing rules BEFORE stopping the core so traffic is never redirected
             // to a dead listener. Synchronous on purpose — leaving rules behind breaks the net.
+            watchNetwork(false)
             RootProxyManager.stop(this)
+            RootFirewall.clear()
             CoreServiceManager.stopCoreLoop()
         }
     }
@@ -135,11 +145,16 @@ class CoreRootService : Service(), ServiceControl {
 
     /**
      * The rules stay as they are across a plain reload: the tunnel helper reconnects to the same
-     * local port on its own. A refresh reinstalls them, since the settings they are built from —
-     * apps, IPv6, sharing, the port — may have changed.
+     * local port on its own. Only the firewall's chains are redone, since the config they go with
+     * was rebuilt — the network may have changed kind, apps may have moved. A refresh reinstalls
+     * everything, since the settings it is built from — apps, IPv6, sharing, the port — may have
+     * changed.
      */
     override fun onCoreReloaded(refresh: Boolean) {
-        if (!refresh) return
+        if (!refresh) {
+            if (active && RootFirewall.active) RootFirewall.reinstall(this)
+            return
+        }
         synchronized(lock) {
             if (!active) return
             runBlocking { setupJob?.cancelAndJoin() }
@@ -148,6 +163,44 @@ class CoreRootService : Service(), ServiceControl {
                 LogUtil.e(AppConfig.TAG, "StartCore-Root: rules could not be reinstalled, stopping")
                 mainHandler.post { stopService() }
             }
+        }
+    }
+
+    /**
+     * Wi-Fi-only and mobile-only apps are judged by the network in use when the rules were made,
+     * so a switch between the two needs them made again — and the core's own rules for the apps
+     * it sees, hence a reload rather than just the chains.
+     */
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = checkNetworkKind()
+        override fun onLost(network: Network) = checkNetworkKind()
+    }
+
+    @Volatile
+    private var lastNetworkKind: NetworkMeteredUtil.Kind? = null
+
+    private fun checkNetworkKind() {
+        val kind = NetworkMeteredUtil.currentKind(applicationContext)
+        if (kind == lastNetworkKind) return
+        lastNetworkKind = kind
+        if (!active || !RootFirewall.active || !FirewallManager.hasNetworkRestrictedPolicies()) return
+        LogUtil.i(AppConfig.TAG, "StartCore-Root: network is now $kind, redoing the firewall")
+        CoreServiceManager.requestRestart("network kind changed", refresh = false)
+    }
+
+    private fun watchNetwork(watch: Boolean) {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        try {
+            if (watch) {
+                lastNetworkKind = NetworkMeteredUtil.currentKind(applicationContext)
+                cm.registerDefaultNetworkCallback(networkCallback)
+            } else {
+                cm.unregisterNetworkCallback(networkCallback)
+            }
+        } catch (e: Exception) {
+            // Unregistering one that was never registered, or a platform refusing the callback:
+            // either way the firewall just does not follow network changes.
+            LogUtil.w(AppConfig.TAG, "StartCore-Root: network callback: ${e.message}")
         }
     }
 

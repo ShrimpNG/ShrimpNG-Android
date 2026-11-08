@@ -640,8 +640,11 @@ object SettingsManager {
      */
     fun isFirewallEffective(): Boolean {
         if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_FIREWALL_ENABLED, false)) return false
-        // No tun, no UIDs: proxy-only and root modes can't attribute a connection to an app.
-        if (!isVpnMode() || isRootMode()) return false
+        // Root mode attributes connections itself: iptables by UID, and a port per app for the
+        // TCP the core has to judge (RootFirewall).
+        if (isRootMode()) return true
+        // No tun, no UIDs: proxy-only mode can't attribute a connection to an app.
+        if (!isVpnMode()) return false
         return canUseProcessRouting()
     }
 
