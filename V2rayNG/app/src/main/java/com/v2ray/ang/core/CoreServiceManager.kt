@@ -44,11 +44,17 @@ import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.Utils
 import java.lang.ref.SoftReference
 import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.ProcessFinder
@@ -57,7 +63,12 @@ object CoreServiceManager {
 
     private val coreController: CoreController = CoreNativeManager.newCoreController(CoreCallback())
     private val mMsgReceive = ReceiveMessageHandler()
+
+    @Volatile
     private var currentConfig: ProfileItem? = null
+
+    @Volatile
+    private var currentGuid: String? = null
 
     /** Settling time before judging whether the tunnel actually carries traffic. */
     private const val FINGERPRINT_PROBE_DELAY_MS = 2000L
@@ -69,6 +80,37 @@ object CoreServiceManager {
     /** A core that only just came up is not judged; its start-up is still proving itself. */
     private const val WATCHDOG_GRACE_MS = 30_000L
     private var watchdogJob: Job? = null
+
+    /** How long a start waits for the previous core's shutdown, which runs off the main thread. */
+    private const val PENDING_STOP_WAIT_MS = 5_000L
+
+    /** Restart requests this close together are served by one restart. */
+    private const val RESTART_COALESCE_MS = 300L
+
+    /** Pause before the one retry of a core that failed to come back during a restart. */
+    private const val RESTART_RETRY_DELAY_MS = 1_000L
+
+    /**
+     * Restarts block — on building the config, on the core stopping and starting, on su for the
+     * root rules — so they run here, one at a time, rather than on the main thread.
+     */
+    private val restartExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "core-restart").apply { isDaemon = true }
+    }
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val restartLock = Any()
+    private var restartScheduled = false
+    private var restartRefresh = false
+
+    /** Held while the core is swapped, so a stop cannot land between its stop and its start. */
+    private val coreLock = Any()
+
+    /** Bumped by every stop: a restart that began before one must not bring the core back. */
+    @Volatile
+    private var stopGeneration = 0
+
+    @Volatile
+    private var stopJob: Job? = null
 
     @Volatile
     private var coreStartedAt = 0L
@@ -155,6 +197,9 @@ object CoreServiceManager {
      * @return The name of the running server.
      */
     fun getRunningServerName() = currentConfig?.remarks.orEmpty()
+
+    /** The profile the running core was built from, for a service re-posting its notification. */
+    fun currentProfile(): ProfileItem? = currentConfig
 
     /**
      * Decode one profile by GUID, re-reading storage once before concluding it is missing.
@@ -265,16 +310,9 @@ object CoreServiceManager {
             error(context.getString(R.string.toast_root_required))
         }
 
-        val intent = if (isRootMode) {
-            LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting Root service")
-            Intent(context.applicationContext, CoreRootService::class.java)
-        } else if (SettingsManager.isVpnMode()) {
-            LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting VPN service")
-            Intent(context.applicationContext, CoreVpnService::class.java)
-        } else {
-            LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting Proxy service")
-            Intent(context.applicationContext, CoreProxyOnlyService::class.java)
-        }
+        val serviceClass = serviceClassForCurrentMode()
+        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting ${serviceClass.simpleName}")
+        val intent = Intent(context.applicationContext, serviceClass)
 
         try {
             ContextCompat.startForegroundService(context, intent)
@@ -298,6 +336,7 @@ object CoreServiceManager {
      * Starts the V2Ray core service.
      */
     fun startCoreLoop(vpnInterface: ParcelFileDescriptor?): Boolean {
+        awaitPendingStop()
         if (coreController.isRunning) {
             LogUtil.w(AppConfig.TAG, "StartCore-Manager: Core already running")
             return false
@@ -352,12 +391,9 @@ object CoreServiceManager {
         ContextCompat.registerReceiver(service, mMsgReceive, mFilter, Utils.receiverFlags())
 
         currentConfig = config
+        currentGuid = guid
         var tunFd = vpnInterface?.fd ?: 0
-        val dialerAddr = if (currentConfig?.browserDialerMode.isNullOrEmpty()) {
-            ""
-        } else {
-            "127.0.0.1:${Utils.findRandomFreePort()}"
-        }
+        val dialerAddr = browserDialerAddressFor(config)
         if (SettingsManager.isUsingHevTun()) {
             tunFd = 0
         }
@@ -370,17 +406,7 @@ object CoreServiceManager {
             error("Core failed to start")
         }
 
-        if (browserDialer != null) {
-            browserDialer!!.stop()
-            browserDialer = null
-        }
-        if (config.browserDialerMode == "OkHttp") {
-            browserDialer = DialerNativeService()
-            browserDialer!!.start(service, dialerAddr)
-        } else if (config.browserDialerMode == "WebView") {
-            browserDialer = DialerWebviewService()
-            browserDialer!!.start(service, dialerAddr)
-        }
+        startBrowserDialer(service, config, dialerAddr)
 
         MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
         // Raised here rather than in MainViewModel's receiver, which only exists while the app is
@@ -404,6 +430,35 @@ object CoreServiceManager {
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started successfully")
     }
 
+    /** Where the browser dialer of this profile listens, or "" when it uses none. */
+    private fun browserDialerAddressFor(config: ProfileItem): String =
+        if (config.browserDialerMode.isNullOrEmpty()) "" else "127.0.0.1:${Utils.findRandomFreePort()}"
+
+    /** Replace whatever browser dialer is running with the one [config] asks for. Main thread: WebView. */
+    private fun startBrowserDialer(service: Service, config: ProfileItem, dialerAddr: String) {
+        browserDialer?.stop()
+        browserDialer = null
+        if (config.browserDialerMode == "OkHttp") {
+            browserDialer = DialerNativeService().also { it.start(service, dialerAddr) }
+        } else if (config.browserDialerMode == "WebView") {
+            browserDialer = DialerWebviewService().also { it.start(service, dialerAddr) }
+        }
+    }
+
+    /**
+     * Let a stop that is still under way finish before starting again.
+     *
+     * The core is stopped off the main thread and counts as running until that returns, so a start
+     * close behind a stop — a restart from the app, the system bringing a sticky service back —
+     * found "Core already running", gave up, and the service took itself down with it.
+     */
+    private fun awaitPendingStop() {
+        val job = stopJob ?: return
+        if (!job.isActive) return
+        LogUtil.i(AppConfig.TAG, "StartCore-Manager: waiting for the previous core to stop")
+        runBlocking { withTimeoutOrNull(PENDING_STOP_WAIT_MS) { job.join() } }
+    }
+
     /**
      * Stops the V2Ray core service.
      * Unregisters broadcast receivers, stops notifications, and shuts down plugins.
@@ -415,12 +470,15 @@ object CoreServiceManager {
         watchdogJob?.cancel()
         watchdogJob = null
 
-        if (coreController.isRunning) {
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    coreController.stopLoop()
-                } catch (e: Exception) {
-                    LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop V2Ray loop", e)
+        synchronized(coreLock) {
+            stopGeneration++
+            if (coreController.isRunning) {
+                stopJob = CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        coreController.stopLoop()
+                    } catch (e: Exception) {
+                        LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop V2Ray loop", e)
+                    }
                 }
             }
         }
@@ -530,9 +588,17 @@ object CoreServiceManager {
                 return@launch
             }
 
+            // A fingerprint can only be blamed when the network itself works. Without that check a
+            // start in a dead zone (a train between stations) walked through every candidate, each
+            // one a reconnect, and settled on whichever happened to be tried when signal returned.
+            if (!hasValidatedNetwork(service)) {
+                LogUtil.i(AppConfig.TAG, "Fingerprint search: no working network, not judging '${profile.remarks}'")
+                return@launch
+            }
+
             val next = FingerprintProbe.nextCandidate(profile, builtInFingerprint) ?: return@launch
             FingerprintManager.setOverride(profile, next)
-            MessageUtil.sendMsg2Service(service, AppConfig.MSG_STATE_RESTART, "")
+            requestRestart("fingerprint search", refresh = false)
         }
     }
 
@@ -579,7 +645,7 @@ object CoreServiceManager {
                 if (probeTunnel(second = true)) return@launch
 
                 LogUtil.w(AppConfig.TAG, "Watchdog: tunnel carries no traffic after $reason, reloading core")
-                reloadCore(service)
+                requestRestart("watchdog after $reason", refresh = false)
             }
         }
     }
@@ -596,54 +662,223 @@ object CoreServiceManager {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    /**
+     * Whether the physical network has passed the system's own connectivity check. Stricter than
+     * [hasUsableNetwork]: a mobile network in a dead zone stays connected, and only the check
+     * notices that nothing goes through it.
+     */
+    private fun hasValidatedNetwork(context: Context): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
     private fun probeTunnel(second: Boolean = false): Boolean =
         runCatching { coreController.measureDelay(SettingsManager.getDelayTestUrl(second)) }
             .getOrDefault(-1L) >= 0
 
-    /**
-     * Restart the core in place, keeping the VPN interface, the notification and everything else
-     * the user can see. Only on the hev-socks5-tunnel path, where the core does not own the tun:
-     * it serves a socks port the tunnel reconnects to on its own with every new session. With the
-     * core's own tun inbound the fd would change hands, so that path takes the full restart.
-     */
-    private fun reloadCore(service: Service) {
-        if (!SettingsManager.isUsingHevTun()) {
-            MessageUtil.sendMsg2Service(service, AppConfig.MSG_STATE_RESTART, "")
-            return
-        }
+    /** The service the selected run mode needs: root, VPN or local proxy only. */
+    private fun serviceClassForCurrentMode(): Class<out Service> = when {
+        SettingsManager.isRootMode() -> CoreRootService::class.java
+        SettingsManager.isVpnMode() -> CoreVpnService::class.java
+        else -> CoreProxyOnlyService::class.java
+    }
 
-        val (guid, config) = resolveSelectedProfile()
-            ?: run {
-                LogUtil.e(AppConfig.TAG, "Watchdog: selected profile is gone, cannot reload")
+    /**
+     * Rebuild the connection from the current settings without taking it down.
+     *
+     * Everything that used to restart by stopping the service and starting it again half a second
+     * later comes through here instead: the watchdog, network changes the config depends on, the
+     * fingerprint search, and the app or the notification asking for a restart. That old way lost
+     * the connection outright. In root and proxy mode the stop only asked the system to end the
+     * service, so the start half a second later still found the core running, skipped, and the
+     * teardown arrived after it; in VPN mode the start lost whenever the core took longer than
+     * that to stop. Both happened most where the watchdog fires most: on a train, with the network
+     * coming and going.
+     *
+     * Requests in a burst (a network flapping) are served by one restart.
+     *
+     * @param refresh the user changed something: rebuild what the service derived from settings
+     *   too (the VPN interface, root rules), and move to another service if the run mode changed.
+     *   Without it only the core is replaced and everything else stays as it is.
+     */
+    fun requestRestart(reason: String, refresh: Boolean) {
+        synchronized(restartLock) {
+            if (refresh) restartRefresh = true
+            if (restartScheduled) {
+                LogUtil.i(AppConfig.TAG, "Restart: '$reason' joins the restart already scheduled")
                 return
             }
-        // Rebuilt rather than reused: this is also what re-resolves the server's address, which
-        // is pinned into the config at build time and may itself be what went stale.
+            restartScheduled = true
+        }
+        restartExecutor.execute {
+            Thread.sleep(RESTART_COALESCE_MS)
+            val doRefresh = synchronized(restartLock) {
+                restartScheduled = false
+                restartRefresh.also { restartRefresh = false }
+            }
+            try {
+                restartNow(reason, doRefresh)
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Restart ($reason) failed", e)
+            }
+        }
+    }
+
+    private fun restartNow(reason: String, refresh: Boolean) {
+        val control = serviceControl?.get() ?: return
+        val generation = stopGeneration
+        if (stopJob?.isActive == true || !coreController.isRunning) {
+            LogUtil.i(AppConfig.TAG, "Restart ($reason): the core is not running, nothing to restart")
+            return
+        }
+        LogUtil.i(AppConfig.TAG, "Restart ($reason), refresh=$refresh")
+        if (refresh) {
+            // The app process may just have written the selection or a setting.
+            MmkvManager.syncFromOtherProcesses()
+            if (serviceClassForCurrentMode() != control.getService().javaClass) {
+                switchService(control, reason)
+                return
+            }
+        }
+        reloadInPlace(control, reason, refresh, generation)
+    }
+
+    /**
+     * Replace the core under a service that keeps running. The interface, the root rules, the
+     * notification and the session stay; only connections through the core are cut, which by the
+     * time the watchdog asks for this were dead anyway.
+     */
+    private fun reloadInPlace(control: ServiceControl, reason: String, refresh: Boolean, generation: Int) {
+        val service = control.getService()
+        val attemptStartedAt = System.currentTimeMillis()
+        val (guid, config) = resolveSelectedProfile() ?: run {
+            LogUtil.e(AppConfig.TAG, "Restart ($reason): the selected profile is gone, keeping the running core")
+            return
+        }
+        // Rebuilt rather than reused: settings may have changed, and this is also what re-resolves
+        // the server's address, which is pinned into the config at build time and may itself be
+        // what went stale.
         val result = CoreConfigManager.getV2rayConfig(service, guid)
         if (!result.status) {
-            LogUtil.e(AppConfig.TAG, "Watchdog: config rebuild failed: ${result.errorMessage}")
+            LogUtil.e(AppConfig.TAG, "Restart ($reason): config rebuild failed, keeping the running core: ${result.errorMessage}")
+            if (refresh) {
+                val message = result.errorMessage.ifBlank { service.getString(R.string.toast_services_failure) }
+                mainHandler.post { service.toastError(message) }
+            }
+            return
+        }
+        LogUtil.d(AppConfig.TAG, result.content)
+        if (generation != stopGeneration) return
+
+        val tunFd = control.prepareCoreReload(refresh)
+        if (tunFd < 0) {
+            LogUtil.i(AppConfig.TAG, "Restart ($reason): the service is stopping, nothing to reload")
+            return
+        }
+        val dialerAddr = browserDialerAddressFor(config)
+
+        var error = swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = true)
+        if (error != null && error != SWAP_ABORTED) {
+            LogUtil.w(AppConfig.TAG, "Restart ($reason): core did not come back ($error), trying once more")
+            Thread.sleep(RESTART_RETRY_DELAY_MS)
+            error = swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = false)
+        }
+        if (error == SWAP_ABORTED || generation != stopGeneration) {
+            LogUtil.i(AppConfig.TAG, "Restart ($reason): the service was stopped meanwhile")
+            return
+        }
+        if (error != null) {
+            // A tunnel with no core behind it is worse than no tunnel: the icon says connected and
+            // nothing moves. Take it down with the reason, as a failed start would.
+            LogUtil.e(AppConfig.TAG, "Restart ($reason): core did not come back: $error")
+            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, error)
+            mainHandler.post { control.stopService() }
             return
         }
 
-        try {
-            coreController.stopLoop()
-            coreController.startLoop(result.content, 0)
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Watchdog: core reload failed", e)
-        }
-
-        if (!coreController.isRunning) {
-            // A tunnel with no core behind it is the one state worse than the one being fixed:
-            // the icon says connected and nothing moves. Hand it to the full restart, which either
-            // brings everything back or takes the icon down with an honest error.
-            LogUtil.e(AppConfig.TAG, "Watchdog: core did not come back, falling back to a full restart")
-            MessageUtil.sendMsg2Service(service, AppConfig.MSG_STATE_RESTART, "")
-            return
-        }
-
+        control.onCoreReloaded(refresh)
+        val serverChanged = guid != currentGuid
+        currentGuid = guid
         currentConfig = config
         coreStartedAt = System.currentTimeMillis()
-        LogUtil.i(AppConfig.TAG, "Watchdog: core reloaded for ${config.remarks}")
+        // On the main thread, like the start and the stop these pieces otherwise only meet there.
+        mainHandler.post {
+            if (generation != stopGeneration) return@post
+            startBrowserDialer(service, config, dialerAddr)
+            NotificationManager.showNotification(config)
+            if (serverChanged) {
+                SessionLogRecorder.stop()
+                SessionLogRecorder.start(service, guid, config, attemptStartedAt)
+                ConnectionTimer.resetStarted()
+            }
+            if (refresh && !FingerprintProbe.isSearching(config)) {
+                service.toast(R.string.toast_services_success)
+            }
+        }
+        if (refresh) {
+            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
+        }
+        verifyFingerprintIfNeeded(service, guid, config)
+        LogUtil.i(AppConfig.TAG, "Restart ($reason): core reloaded in place for ${config.remarks}")
+    }
+
+    private const val SWAP_ABORTED = "aborted"
+
+    /**
+     * Stop the running core and start one on [content], under [coreLock] so that a stop arriving
+     * meanwhile either comes first — and this does nothing — or comes after and stops the new one.
+     *
+     * @return null once the new core runs, [SWAP_ABORTED] if the service was stopped before the
+     *   swap began, or why the start failed.
+     */
+    private fun swapCore(content: String, tunFd: Int, dialerAddr: String, generation: Int, stopFirst: Boolean): String? {
+        synchronized(coreLock) {
+            if (generation != stopGeneration) return SWAP_ABORTED
+            if (stopFirst) {
+                try {
+                    coreController.stopLoop()
+                } catch (e: Exception) {
+                    LogUtil.e(AppConfig.TAG, "Restart: stopping the old core failed", e)
+                }
+            }
+            CoreNativeManager.reconcileBrowserDialer(dialerAddr)
+            return try {
+                coreController.startLoop(content, tunFd)
+                if (coreController.isRunning) null else "Core failed to start"
+            } catch (e: Exception) {
+                e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
+            }
+        }
+    }
+
+    /**
+     * The run mode changed under a running connection (VPN, root, proxy only): each is its own
+     * service, so the current one is stopped for real, its core waited out, and the new one
+     * started. The app is on screen when the mode is changed, which is what lets a background
+     * process start a foreground service on Android 12 and later.
+     */
+    private fun switchService(control: ServiceControl, reason: String) {
+        val context = control.getService().applicationContext
+        LogUtil.i(AppConfig.TAG, "Restart ($reason): run mode changed, switching services")
+        val stopped = CountDownLatch(1)
+        mainHandler.post {
+            try {
+                control.stopService()
+            } finally {
+                stopped.countDown()
+            }
+        }
+        stopped.await(PENDING_STOP_WAIT_MS * 2, TimeUnit.MILLISECONDS)
+        val deadline = System.currentTimeMillis() + PENDING_STOP_WAIT_MS
+        while ((coreController.isRunning || stopJob?.isActive == true) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50)
+        }
+        // Probed here rather than on the main thread inside the start: the first su of this
+        // process can wait on the root manager's prompt.
+        if (SettingsManager.isRootMode()) RootManager.isRootAvailable()
+        mainHandler.post { startVService(context) }
     }
 
     private fun measureV2rayDelay() {
@@ -827,10 +1062,9 @@ object CoreServiceManager {
                 }
 
                 AppConfig.MSG_STATE_RESTART -> {
+                    // The app after a settings change, or the notification's restart action.
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Restart service")
-                    serviceControl.stopService()
-                    Thread.sleep(500L)
-                    startVService(serviceControl.getService())
+                    requestRestart("requested", refresh = true)
                 }
 
                 AppConfig.MSG_MEASURE_DELAY -> {

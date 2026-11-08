@@ -25,4 +25,25 @@ interface ServiceControl {
      * @return True if the socket is protected, false otherwise.
      */
     fun vpnProtect(socket: Int): Boolean
+
+    /**
+     * Get ready for the core to be replaced while the service keeps running, and say which tun
+     * descriptor the new core should read.
+     *
+     * Called off the main thread, before the old core is stopped.
+     *
+     * @param refresh also rebuild what was derived from the settings when the connection came up
+     *   (the VPN interface, the tunnel helper, the root rules), because the user changed them.
+     *   Without it everything the service owns stays exactly as it is.
+     * @return the tun fd for the new core, 0 when the core reads no tun, or -1 when the service is
+     *   no longer running and there is nothing to reload.
+     */
+    fun prepareCoreReload(refresh: Boolean): Int = 0
+
+    /**
+     * The new core is up. Called off the main thread.
+     *
+     * @param refresh as passed to [prepareCoreReload].
+     */
+    fun onCoreReloaded(refresh: Boolean) {}
 }

@@ -36,6 +36,9 @@ object CoreConfigManager {
     // adds its own freedom outbound instead of guessing at an existing one.
     private const val TAG_TRUSTED_WIFI_DIRECT = "shrimp-trusted-wifi-direct"
 
+    /** Total time a config build may spend resolving its servers' names in advance. */
+    private const val OUTBOUND_RESOLVE_BUDGET_MS = 4_000L
+
     //region get config function
 
     /**
@@ -566,7 +569,9 @@ object CoreConfigManager {
     //region some sub function
 
     private fun needTun(): Boolean {
-        return SettingsManager.isVpnMode() && !SettingsManager.isUsingHevTun()
+        // Root mode never hands the core a tun: its traffic arrives through the root helper's
+        // own tun and the SOCKS inbound. A tun inbound there would read whatever descriptor 0 is.
+        return SettingsManager.isVpnMode() && !SettingsManager.isRootMode() && !SettingsManager.isUsingHevTun()
     }
 
     /**
@@ -717,7 +722,9 @@ object CoreConfigManager {
             )
         }
 
-        if (SettingsManager.isVpnMode()) {
+        // Root mode hijacks DNS on its own SOCKS inbound (configureRootModeDns); a rule added here
+        // for the tun it does not have would also stop that one from being added.
+        if (SettingsManager.isVpnMode() && !SettingsManager.isRootMode()) {
             if (SettingsManager.isUsingHevTun()) {
                 //hev-socks5-tunnel dns routing
                 v2rayConfig.routing.rules.add(
@@ -1159,6 +1166,9 @@ object CoreConfigManager {
         val dns = v2rayConfig.dns ?: return
         val newHosts = dns.hosts?.toMutableMap() ?: mutableMapOf()
         val preferIpv6 = MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6) == true
+        // One budget for the lot: unresolved names are simply left to the core, which resolves
+        // them itself when it dials, so a dead network costs a few seconds rather than minutes.
+        val deadline = System.currentTimeMillis() + OUTBOUND_RESOLVE_BUDGET_MS
 
         for (item in proxyOutboundList) {
             val domain = item.getServerAddress()
@@ -1175,7 +1185,12 @@ object CoreConfigManager {
                 continue
             }
 
-            val resolvedIps = HttpUtil.resolveHostToIP(domain, preferIpv6)
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) {
+                LogUtil.w(AppConfig.TAG, "Out of time resolving outbound servers, leaving $domain to the core")
+                continue
+            }
+            val resolvedIps = HttpUtil.resolveHostToIP(domain, preferIpv6, remaining)
             if (resolvedIps.isNullOrEmpty()) {
                 continue
             }

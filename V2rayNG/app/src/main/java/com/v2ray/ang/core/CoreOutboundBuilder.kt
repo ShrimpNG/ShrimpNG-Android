@@ -24,6 +24,9 @@ import com.v2ray.ang.util.Utils
  */
 object CoreOutboundBuilder {
 
+    /** How long resolving one server's name in advance may take before it is left to the core. */
+    private const val SERVER_RESOLVE_TIMEOUT_MS = 3_000L
+
     /** Dispatches a profile to protocol-specific outbound builder. */
     fun convert(profileItem: ProfileItem): OutboundBean? {
         val outbound = when (profileItem.configType) {
@@ -708,7 +711,11 @@ object CoreOutboundBuilder {
             return domain
         }
         //Resolve and replace domain
-        val resolvedIps = HttpUtil.resolveHostToIP(domain, MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6))
+        val resolvedIps = HttpUtil.resolveHostToIP(
+            domain,
+            MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6),
+            SERVER_RESOLVE_TIMEOUT_MS,
+        )
         if (resolvedIps.isNullOrEmpty()) {
             return domain
         }

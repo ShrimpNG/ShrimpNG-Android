@@ -29,7 +29,6 @@ import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.root.RootLanSharing
 import com.v2ray.ang.util.FirewallTunnelSelection
 import com.v2ray.ang.util.LogUtil
-import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.MyContextWrapper
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.util.WifiSsidUtil
@@ -38,9 +37,23 @@ import java.lang.ref.SoftReference
 
 @SuppressLint("VpnServicePolicy")
 class CoreVpnService : VpnService(), ServiceControl {
-    private lateinit var mInterface: ParcelFileDescriptor
+    /** The interface the tunnel runs on. Replaced whole by a refresh, never closed while in use. */
+    @Volatile
+    private var mInterface: ParcelFileDescriptor? = null
+
+    /** The interface a refresh replaced, kept open until the core has moved off it. */
+    private var retiredInterface: ParcelFileDescriptor? = null
+
+    @Volatile
     private var isRunning = false
     private var tun2SocksService: Tun2SocksControl? = null
+    private var networkCallbackRegistered = false
+
+    /**
+     * Guards the interface, the tunnel helper and the running flag: the start and stop run on the
+     * main thread, a reload of the core (see [CoreServiceManager.requestRestart]) on its own.
+     */
+    private val lock = Any()
 
     /**destroy
      * Unfortunately registerDefaultNetworkCallback is going to return our VPN interface: https://android.googlesource.com/platform/frameworks/base/+/dda156ab0c5d66ad82bdcf76cda07cbc0a9c8a2e
@@ -111,7 +124,10 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
     }
 
-    /** Restarts the core (only way to make it pick up a routing change) if the SSID actually changed. */
+    /**
+     * Rebuilds the connection if the SSID actually changed. A refresh, not just a new core: on
+     * trusted Wi-Fi the interface hands out the Wi-Fi's own DNS, so the interface changes too.
+     */
     private fun checkTrustedWifiTransition() {
         if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_ROUTING_TRUSTED_WIFI_ENABLED, false)) return
         val currentSsid = WifiSsidUtil.currentSsid(applicationContext)
@@ -119,23 +135,23 @@ class CoreVpnService : VpnService(), ServiceControl {
         LogUtil.w(AppConfig.TAG, "TrustedWifi: SSID changed \"$lastKnownSsid\" -> \"$currentSsid\", isRunning=$isRunning")
         lastKnownSsid = currentSsid
         if (isRunning) {
-            MessageUtil.sendMsg2Service(applicationContext, AppConfig.MSG_STATE_RESTART, "")
+            CoreServiceManager.requestRestart("trusted Wi-Fi", refresh = true)
         }
     }
 
     /**
      * WIFI_ONLY / MOBILE_ONLY policies are baked into the Xray config at build time, so a
-     * Wi‑Fi↔cellular flip needs the same restart path as trusted-Wi-Fi.
+     * Wi‑Fi↔cellular flip needs a new core. Only the core: nothing about the interface changes.
      */
     private fun checkFirewallNetworkTransition() {
-        if (!com.v2ray.ang.handler.FirewallManager.isEnabled()) return
-        if (!com.v2ray.ang.handler.FirewallManager.hasNetworkRestrictedPolicies()) return
+        if (!FirewallManager.isEnabled()) return
+        if (!FirewallManager.hasNetworkRestrictedPolicies()) return
         val kind = com.v2ray.ang.util.NetworkMeteredUtil.currentKind(applicationContext)
         if (kind == lastNetworkKind) return
         LogUtil.w(AppConfig.TAG, "Firewall: network kind \"$lastNetworkKind\" -> \"$kind\", isRunning=$isRunning")
         lastNetworkKind = kind
         if (isRunning) {
-            MessageUtil.sendMsg2Service(applicationContext, AppConfig.MSG_STATE_RESTART, "")
+            CoreServiceManager.requestRestart("network kind changed", refresh = false)
         }
     }
 
@@ -165,24 +181,34 @@ class CoreVpnService : VpnService(), ServiceControl {
         // going through stopAllService() (e.g. when killed unexpectedly). isRunning is
         // set to false at the start of stopAllService(), so this guard prevents a double-close.
         if (isRunning) {
-            try {
-                if (::mInterface.isInitialized) {
-                    mInterface.close()
-                    LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed in onDestroy")
-                }
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to close interface in onDestroy", e)
-            }
+            closeInterfaces()
+            LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed in onDestroy")
         }
 
-        NotificationManager.cancelNotification()
+        // Only while still the current service: after a switch of run mode the service that took
+        // over owns the notification, and removing it would end that one's foreground state.
+        if (CoreServiceManager.serviceControl?.get() === this) {
+            NotificationManager.cancelNotification()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service command received")
-        NotificationManager.showNotification(null)
-        setupVpnService()
-        startService()
+        synchronized(lock) {
+            if (isRunning && CoreServiceManager.isRunning()) {
+                // Already connected. A second start — the tile and the app at once, a stop and a
+                // start delivered out of order, the system re-sending a start — used to build a
+                // new interface under the running core, fail to start a second core next to it,
+                // and take the whole VPN down. The notification is posted again only because a
+                // start through startForegroundService() has to be answered with one.
+                LogUtil.i(AppConfig.TAG, "StartCore-VPN: already running, start command ignored")
+                NotificationManager.showNotification(CoreServiceManager.currentProfile())
+                return START_STICKY
+            }
+            NotificationManager.showNotification(null)
+            setupVpnService()
+            startService()
+        }
         return START_STICKY
         //return super.onStartCommand(intent, flags, startId)
     }
@@ -192,11 +218,12 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     override fun startService() {
-        if (!::mInterface.isInitialized) {
+        val vpnInterface = mInterface
+        if (vpnInterface == null) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Interface not initialized")
             return
         }
-        if (!CoreServiceManager.startCoreLoop(mInterface)) {
+        if (!CoreServiceManager.startCoreLoop(vpnInterface)) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to start core loop")
             stopAllService()
             return
@@ -212,6 +239,57 @@ class CoreVpnService : VpnService(), ServiceControl {
 
     override fun vpnProtect(socket: Int): Boolean {
         return protect(socket)
+    }
+
+    override fun prepareCoreReload(refresh: Boolean): Int {
+        synchronized(lock) {
+            if (!isRunning) return -1
+            if (refresh) refreshInterface()
+            val vpnInterface = mInterface ?: return -1
+            return if (SettingsManager.isUsingHevTun()) 0 else vpnInterface.fd
+        }
+    }
+
+    override fun onCoreReloaded(refresh: Boolean) {
+        synchronized(lock) {
+            retiredInterface?.let { closeQuietly(it) }
+            retiredInterface = null
+        }
+    }
+
+    /**
+     * Rebuild the interface, and what is bound to it, from the current settings without a gap.
+     *
+     * The new interface is established while the old one still exists — Android hands the
+     * traffic over to the new one — and the old one is closed only once the core has moved off
+     * it. If a new interface cannot be built, the current one is kept.
+     */
+    private fun refreshInterface() {
+        val fresh = try {
+            buildInterface()
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to rebuild the interface", e)
+            null
+        }
+        if (fresh == null) {
+            LogUtil.w(AppConfig.TAG, "StartCore-VPN: keeping the current interface")
+            return
+        }
+        // A new interface starts with no underlying network; carry the current one over.
+        lastUnderlyingNetwork?.let { setUnderlyingNetworks(arrayOf(it)) }
+        lastKnownSsid = WifiSsidUtil.currentSsid(applicationContext)
+
+        tun2SocksService?.stopTun2Socks()
+        tun2SocksService = null
+        retiredInterface?.let { closeQuietly(it) }
+        retiredInterface = mInterface
+        mInterface = fresh
+        runTun2socks()
+
+        // Sharing reads its settings when it starts.
+        RootLanSharing.stopClientSharing(this)
+        RootLanSharing.startClientSharing(this)
+        LogUtil.i(AppConfig.TAG, "StartCore-VPN: interface rebuilt")
     }
 
     override fun attachBaseContext(newBase: Context?) {
@@ -247,6 +325,29 @@ class CoreVpnService : VpnService(), ServiceControl {
      * @return True if the VPN service was configured successfully, false otherwise.
      */
     private fun configureVpnService(): Boolean {
+        // Close the old interface since the parameters have been changed
+        closeInterfaces()
+
+        // Snapshot the current SSID before registering the network callback below, so its first
+        // capabilities report doesn't look like a change from "unknown" and trigger a spurious restart.
+        lastKnownSsid = WifiSsidUtil.currentSsid(applicationContext)
+        lastUnderlyingNetwork = null
+        registerNetworkCallback()
+
+        // Create a new interface using the builder and save the parameters
+        try {
+            mInterface = buildInterface()!!
+            isRunning = true
+            return true
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "Failed to establish VPN interface", e)
+            stopAllService()
+        }
+        return false
+    }
+
+    /** Establish an interface from the current settings. The current one, if any, is left alone. */
+    private fun buildInterface(): ParcelFileDescriptor? {
         val builder = Builder()
 
         // Configure network settings (addresses, routing and DNS)
@@ -255,33 +356,10 @@ class CoreVpnService : VpnService(), ServiceControl {
         // Configure app-specific settings (session name and per-app proxy)
         configurePerAppProxy(builder)
 
-        // Close the old interface since the parameters have been changed
-        try {
-            if (::mInterface.isInitialized) {
-                mInterface.close()
-            }
-        } catch (e: Exception) {
-            LogUtil.w(AppConfig.TAG, "Failed to close old interface", e)
-        }
-
-        // Snapshot the current SSID before registering the network callback below, so its first
-        // capabilities report doesn't look like a change from "unknown" and trigger a spurious restart.
-        lastKnownSsid = WifiSsidUtil.currentSsid(applicationContext)
-        lastUnderlyingNetwork = null
-
         // Configure platform-specific features
         configurePlatformFeatures(builder)
 
-        // Create a new interface using the builder and save the parameters
-        try {
-            mInterface = builder.establish()!!
-            isRunning = true
-            return true
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to establish VPN interface", e)
-            stopAllService()
-        }
-        return false
+        return builder.establish()
     }
 
     /**
@@ -373,21 +451,23 @@ class CoreVpnService : VpnService(), ServiceControl {
      * @param builder The VPN Builder to configure
      */
     private fun configurePlatformFeatures(builder: Builder) {
-        // Android P (API 28) and above: Configure network callbacks
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                connectivity.requestNetwork(defaultNetworkRequest, defaultNetworkCallback)
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to request network", e)
-            }
-        }
-
         // Android Q (API 29) and above: Configure metering and HTTP proxy
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
             if (MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY)) {
                 builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOOPBACK, SettingsManager.getHttpPort()))
             }
+        }
+    }
+
+    /** Android P (API 28) and above: follow the default network underneath the VPN. */
+    private fun registerNetworkCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || networkCallbackRegistered) return
+        try {
+            connectivity.requestNetwork(defaultNetworkRequest, defaultNetworkCallback)
+            networkCallbackRegistered = true
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to request network", e)
         }
     }
 
@@ -445,10 +525,11 @@ class CoreVpnService : VpnService(), ServiceControl {
      * Starts the tun2socks process with the appropriate parameters.
      */
     private fun runTun2socks() {
-        if (SettingsManager.isUsingHevTun()) {
+        val vpnInterface = mInterface
+        if (SettingsManager.isUsingHevTun() && vpnInterface != null) {
             tun2SocksService = TProxyService(
                 context = applicationContext,
-                vpnInterface = mInterface,
+                vpnInterface = vpnInterface,
                 isRunningProvider = { isRunning },
                 restartCallback = { runTun2socks() }
             )
@@ -459,53 +540,65 @@ class CoreVpnService : VpnService(), ServiceControl {
         tun2SocksService?.startTun2Socks()
     }
 
+    private fun closeQuietly(pfd: ParcelFileDescriptor) {
+        try {
+            pfd.close()
+        } catch (e: Exception) {
+            LogUtil.w(AppConfig.TAG, "StartCore-VPN: Failed to close an interface", e)
+        }
+    }
+
+    /** Close the current interface and any one a refresh left behind. */
+    private fun closeInterfaces() {
+        retiredInterface?.let { closeQuietly(it) }
+        retiredInterface = null
+        mInterface?.let { closeQuietly(it) }
+        mInterface = null
+    }
+
     private fun stopAllService(isForced: Boolean = true) {
 //        val configName = defaultDPreference.getPrefString(PREF_CURR_CONFIG_GUID, "")
 //        val emptyInfo = VpnNetworkInfo()
 //        val info = loadVpnNetworkInfo(configName, emptyInfo)!! + (lastNetworkInfo ?: emptyInfo)
 //        saveVpnNetworkInfo(configName, info)
-        isRunning = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                connectivity.unregisterNetworkCallback(defaultNetworkCallback)
-            } catch (e: Exception) {
-                LogUtil.w(AppConfig.TAG, "StartCore-VPN: Failed to unregister callback", e)
-            }
-        }
-
-        tun2SocksService?.stopTun2Socks()
-        tun2SocksService = null
-
-        RootLanSharing.stopClientSharing(this)
-
-        CoreServiceManager.stopCoreLoop()
-
-        if (isForced) {
-            //stopSelf has to be called ahead of mInterface.close(). otherwise v2ray core cannot be stooped
-            //It's strage but true.
-            //This can be verified by putting stopself() behind and call stopLoop and startLoop
-            //in a row for several times. You will find that later created v2ray core report port in use
-            //which means the first v2ray core somehow failed to stop and release the port.
-            stopSelf()
-
-            // Add a small delay to allow the async core stop operation to complete
-            // before closing the VPN interface, preventing a race condition that can
-            // leave the VPN icon in the status bar after stopping the service.
-            try {
-                Thread.sleep(100)
-            } catch (e: InterruptedException) {
-                LogUtil.w(AppConfig.TAG, "StartCore-VPN: Sleep interrupted", e)
-            }
-
-            try {
-                if (::mInterface.isInitialized) {
-                    mInterface.close()
-                    LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed")
+        synchronized(lock) {
+            isRunning = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && networkCallbackRegistered) {
+                try {
+                    connectivity.unregisterNetworkCallback(defaultNetworkCallback)
+                } catch (e: Exception) {
+                    LogUtil.w(AppConfig.TAG, "StartCore-VPN: Failed to unregister callback", e)
                 }
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to close interface", e)
+                networkCallbackRegistered = false
+            }
+
+            tun2SocksService?.stopTun2Socks()
+            tun2SocksService = null
+
+            RootLanSharing.stopClientSharing(this)
+
+            CoreServiceManager.stopCoreLoop()
+
+            if (isForced) {
+                //stopSelf has to be called ahead of mInterface.close(). otherwise v2ray core cannot be stooped
+                //It's strage but true.
+                //This can be verified by putting stopself() behind and call stopLoop and startLoop
+                //in a row for several times. You will find that later created v2ray core report port in use
+                //which means the first v2ray core somehow failed to stop and release the port.
+                stopSelf()
+
+                // Add a small delay to allow the async core stop operation to complete
+                // before closing the VPN interface, preventing a race condition that can
+                // leave the VPN icon in the status bar after stopping the service.
+                try {
+                    Thread.sleep(100)
+                } catch (e: InterruptedException) {
+                    LogUtil.w(AppConfig.TAG, "StartCore-VPN: Sleep interrupted", e)
+                }
+
+                closeInterfaces()
+                LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed")
             }
         }
     }
 }
-

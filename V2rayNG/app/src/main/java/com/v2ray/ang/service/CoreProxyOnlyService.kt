@@ -7,12 +7,17 @@ import android.os.IBinder
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.core.CoreServiceManager
+import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.MyContextWrapper
 import java.lang.ref.SoftReference
 
 class CoreProxyOnlyService : Service(), ServiceControl {
+    /** The running core belongs to this instance and has not been stopped yet. */
+    @Volatile
+    private var active = false
+
     /**
      * Initializes the service.
      */
@@ -31,6 +36,14 @@ class CoreProxyOnlyService : Service(), ServiceControl {
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         LogUtil.i(AppConfig.TAG, "StartCore-Proxy: Service command received")
+        if (active && CoreServiceManager.isRunning()) {
+            // A start through startForegroundService() has to be answered with the notification.
+            LogUtil.i(AppConfig.TAG, "StartCore-Proxy: already running, start command ignored")
+            NotificationManager.showNotification(CoreServiceManager.currentProfile())
+            return START_STICKY
+        }
+        // Set before the start: a failed start still leaves things registered to clean up.
+        active = true
         CoreServiceManager.startCoreLoop(null)
         return START_STICKY
     }
@@ -40,6 +53,13 @@ class CoreProxyOnlyService : Service(), ServiceControl {
      */
     override fun onDestroy() {
         super.onDestroy()
+        stopCore()
+    }
+
+    /** Stop the core now rather than in [onDestroy], which runs only after the caller returns. */
+    private fun stopCore() {
+        if (!active) return
+        active = false
         CoreServiceManager.stopCoreLoop()
     }
 
@@ -62,8 +82,11 @@ class CoreProxyOnlyService : Service(), ServiceControl {
      * Stops the service.
      */
     override fun stopService() {
+        stopCore()
         stopSelf()
     }
+
+    override fun prepareCoreReload(refresh: Boolean): Int = if (active) 0 else -1
 
     /**
      * Protects the VPN socket.

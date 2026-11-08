@@ -20,7 +20,9 @@ import java.net.MalformedURLException
 import java.net.Proxy
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 object HttpUtil {
 
@@ -71,13 +73,24 @@ object HttpUtil {
     }
 
     /**
+     * Where resolutions that outlived their caller's patience are left to finish. The system
+     * resolver cannot be interrupted, so a timed-out lookup keeps its thread until it gives up.
+     */
+    private val resolverPool = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "dns-resolve").apply { isDaemon = true }
+    }
+
+    /**
      * Resolves a hostname to an IP address, returns original input if it's already an IP
      *
      * @param host The hostname or IP address to resolve
      * @param ipv6Preferred Whether to prefer IPv6 addresses, defaults to false
+     * @param timeoutMs give up after this long (0: wait as long as the system resolver does). A
+     *   start builds its config on the main thread, and on a network that is up but carries
+     *   nothing — a train between stations — the system resolver retries for tens of seconds.
      * @return The resolved IP address or the original input (if it's already an IP or resolution fails)
      */
-    fun resolveHostToIP(host: String, ipv6Preferred: Boolean = false): List<String>? {
+    fun resolveHostToIP(host: String, ipv6Preferred: Boolean = false, timeoutMs: Long = 0): List<String>? {
         try {
             // If it's already an IP address, return it as a list
             if (Utils.isPureIpAddress(host)) {
@@ -85,7 +98,18 @@ object HttpUtil {
             }
 
             // Get all IP addresses
-            val addresses = InetAddress.getAllByName(host)
+            val addresses = if (timeoutMs > 0) {
+                val lookup = resolverPool.submit<Array<InetAddress>> { InetAddress.getAllByName(host) }
+                try {
+                    lookup.get(timeoutMs, TimeUnit.MILLISECONDS)
+                } catch (e: TimeoutException) {
+                    lookup.cancel(true)
+                    LogUtil.w(AppConfig.TAG, "Resolving $host took over ${timeoutMs}ms, leaving it to the core")
+                    return null
+                }
+            } else {
+                InetAddress.getAllByName(host)
+            }
             if (addresses.isEmpty()) {
                 return null
             }
