@@ -42,7 +42,7 @@ import com.v2ray.ang.ui.widget.ExpressiveScale
 class FloatingDockController(
     private val dock: LayoutFloatingDockBinding,
     private val onItemSelected: (Int) -> Unit,
-) {
+) : TabNavigation {
     /** Something a long press on a destination opened, that the rest of the press then drives. */
     interface HeldGesture {
         fun onMove(rawX: Float, rawY: Float)
@@ -87,7 +87,7 @@ class FloatingDockController(
     private val scaleMotion = tabs.values.flatMap { listOfNotNull(it.icon, it.label) }
         .associateWith { ExpressiveScale(it) }
 
-    var selectedItemId: Int = View.NO_ID
+    override var selectedItemId: Int = View.NO_ID
         set(value) {
             if (value == field || value !in tabs) return
             val animate = field != View.NO_ID

@@ -14,6 +14,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
+import androidx.core.view.updatePaddingRelative
 import androidx.fragment.app.Fragment
 import androidx.transition.TransitionManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -57,7 +58,7 @@ class MainActivity : HelperBaseActivity() {
 
     private val tabFragments = mutableMapOf<Int, Fragment>()
     private var activeTabId: Int = R.id.nav_home
-    private lateinit var dock: FloatingDockController
+    private lateinit var navigation: TabNavigation
     private var dockInset = 0
     private val dockInsetListeners = mutableListOf<(Int) -> Unit>()
 
@@ -87,23 +88,30 @@ class MainActivity : HelperBaseActivity() {
         NAV_TAB_IDS.forEach { id ->
             supportFragmentManager.findFragmentByTag(id.toString())?.let { tabFragments[id] = it }
         }
-        dock = FloatingDockController(binding.floatingDock) { itemId -> showTab(itemId) }
-        dock.selectedItemId = activeTabId
-        // Long-press Главное: the quick subscription switcher.
-        dock.onLongPress = { itemId, anchor ->
-            if (itemId != R.id.nav_home) {
-                null
-            } else {
-                DockSubscriptionMenu(
-                    anchor = anchor,
-                    activeSubscriptionId = mainViewModel.subscriptionId,
-                    onPick = { guid ->
-                        switchToTab(R.id.nav_home)
-                        if (guid != mainViewModel.subscriptionId) mainViewModel.subscriptionIdChanged(guid)
-                    },
-                ).takeIf { it.show() }
+        // The floating dock on narrow windows; on wide ones (layout-w600dp) a rail at the side.
+        val dockBinding = binding.floatingDock
+        navigation = if (dockBinding != null) {
+            FloatingDockController(dockBinding) { itemId -> showTab(itemId) }.also { dock ->
+                // Long-press Главное: the quick subscription switcher.
+                dock.onLongPress = { itemId, anchor ->
+                    if (itemId != R.id.nav_home) {
+                        null
+                    } else {
+                        DockSubscriptionMenu(
+                            anchor = anchor,
+                            activeSubscriptionId = mainViewModel.subscriptionId,
+                            onPick = { guid ->
+                                switchToTab(R.id.nav_home)
+                                if (guid != mainViewModel.subscriptionId) mainViewModel.subscriptionIdChanged(guid)
+                            },
+                        ).takeIf { it.show() }
+                    }
+                }
             }
+        } else {
+            NavRailController(checkNotNull(binding.navRail)) { itemId -> showTab(itemId) }
         }
+        navigation.selectedItemId = activeTabId
 
         mainViewModel.startListenBroadcast()
         mainViewModel.initAssets(assets)
@@ -133,42 +141,66 @@ class MainActivity : HelperBaseActivity() {
      * Edge-to-edge is enforced on modern Android regardless of `fitsSystemWindows`. The app bar
      * absorbs the status bar inset into its own padding, so its background extends behind it; the
      * floating dock instead lifts itself clear of the gesture area, and the tabs pad their content
-     * by however much of the screen the dock now covers.
+     * by however much of the screen the dock now covers. With the rail instead of the dock, the
+     * rail takes the system bars into its padding and the tabs pad by the bottom bar alone.
      */
     private fun setupEdgeToEdgeInsets() {
         val initialAppBarPadding = binding.appBar.paddingTop
-        val dockView = binding.floatingDock.root
-        val baseDockMargin = (dockView.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
+        val dockView = binding.floatingDock?.root
+        val railView = binding.navRail?.root
+        val baseDockMargin = (dockView?.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0
+        val railWidth = resources.getDimensionPixelSize(R.dimen.nav_rail_width)
+        val railPaddingTop = railView?.paddingTop ?: 0
+        val railPaddingBottom = railView?.paddingBottom ?: 0
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             binding.appBar.updatePadding(top = initialAppBarPadding + systemBars.top)
-            dockView.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+            dockView?.updateLayoutParams<ViewGroup.MarginLayoutParams> {
                 bottomMargin = baseDockMargin + systemBars.bottom
+            }
+            if (railView != null) {
+                // A phone on its side can have its navigation bar or camera cutout at either edge:
+                // the rail widens by whatever is on its own edge, the content keeps clear of the other.
+                val edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                val rtl = binding.root.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                val startInset = if (rtl) edges.right else edges.left
+                val endInset = if (rtl) edges.left else edges.right
+                railView.updateLayoutParams { width = railWidth + startInset }
+                railView.updatePaddingRelative(
+                    start = startInset,
+                    top = railPaddingTop + systemBars.top,
+                    bottom = railPaddingBottom + systemBars.bottom,
+                )
+                binding.navHostContainer.updatePaddingRelative(end = endInset)
+                setDockInset(systemBars.bottom)
             }
             insets
         }
+        if (dockView == null) return
         // The dock is as wide as its labels; a large font or display size could make that wider
         // than the screen. Fit it, inside the content's own 16dp side gutters.
         val dockGutter = resources.getDimensionPixelSize(R.dimen.padding_spacing_dp16)
         (dockView.parent as View).addOnLayoutChangeListener { parent, _, _, _, _, _, _, _, _ ->
             val available = parent.width - 2 * dockGutter
-            parent.post { dock.fitWidth(available) }
+            parent.post { (navigation as? FloatingDockController)?.fitWidth(available) }
         }
         dockView.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
             val margins = view.layoutParams as ViewGroup.MarginLayoutParams
             // A little air above the dock, so the last row doesn't end flush against it.
-            val covered = view.height + margins.bottomMargin + resources.getDimensionPixelSize(R.dimen.dock_bottom_margin)
-            if (covered != dockInset) {
-                dockInset = covered
-                dockInsetListeners.forEach { it(covered) }
-            }
+            setDockInset(view.height + margins.bottomMargin + resources.getDimensionPixelSize(R.dimen.dock_bottom_margin))
         }
     }
 
+    private fun setDockInset(covered: Int) {
+        if (covered == dockInset) return
+        dockInset = covered
+        dockInsetListeners.forEach { it(covered) }
+    }
+
     /**
-     * How far from the bottom the floating dock reaches. [listener] gets the current value now,
-     * if the dock has been laid out, and again whenever it changes — the tabs use it as extra
-     * bottom padding for their lists and margin for their FABs.
+     * How far from the bottom the floating dock reaches (with the rail: the bottom system bar).
+     * [listener] gets the current value now, if it is known, and again whenever it changes — the
+     * tabs use it as extra bottom padding for their lists and margin for their FABs.
      */
     fun onDockInset(owner: LifecycleOwner, listener: (Int) -> Unit) {
         dockInsetListeners += listener
@@ -182,7 +214,7 @@ class MainActivity : HelperBaseActivity() {
 
     /** Lets a fragment (e.g. an empty-state CTA) jump to another tab programmatically. */
     fun switchToTab(itemId: Int) {
-        dock.selectedItemId = itemId
+        navigation.selectedItemId = itemId
     }
 
     private fun showTab(itemId: Int) {

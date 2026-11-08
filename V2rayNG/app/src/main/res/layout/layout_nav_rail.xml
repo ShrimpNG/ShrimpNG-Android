@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     The navigation rail that stands in for the floating dock on wide windows
+     (layout-w600dp/activity_main.xml): Главное, Подписки and Правила at the top, Настройки apart at
+     the bottom, as the dock keeps it in a circle of its own. MainActivity adds the system bars'
+     insets to its padding; NavRailController does the rest.
+
+     It scrolls only when a window is too short for it (a small phone on its side); otherwise
+     fillViewport stretches the column, and the space before Настройки takes up the rest.
+-->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="@dimen/nav_rail_width"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:overScrollMode="never"
+    android:scrollbars="none">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingTop="@dimen/nav_rail_top_space"
+        android:paddingBottom="@dimen/padding_spacing_dp24">
+
+        <include
+            android:id="@+id/rail_home"
+            layout="@layout/item_nav_rail" />
+
+        <include
+            android:id="@+id/rail_subscriptions"
+            layout="@layout/item_nav_rail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/nav_rail_item_gap" />
+
+        <include
+            android:id="@+id/rail_rules"
+            layout="@layout/item_nav_rail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/nav_rail_item_gap" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="@dimen/nav_rail_item_gap"
+            android:layout_weight="1" />
+
+        <include
+            android:id="@+id/rail_settings"
+            layout="@layout/item_nav_rail" />
+
+    </LinearLayout>
+
+</ScrollView>

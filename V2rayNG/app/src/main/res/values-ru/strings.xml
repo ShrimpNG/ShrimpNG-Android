@@ -258,9 +258,6 @@
     <string name="title_pref_append_http_proxy">Дополнительный HTTP-прокси</string>
     <string name="summary_pref_append_http_proxy">HTTP-прокси будет использоваться напрямую (из браузера и других поддерживающих приложений), минуя виртуальный сетевой адаптер (Android 10+)</string>
 
-    <string name="title_pref_double_column_display">Профили в два столбца</string>
-    <string name="summary_pref_double_column_display">Список профилей отображается двумя столбцами, что позволяет показать больше информации на экране. Требуется перезапуск приложения.</string>
-
     <string name="title_pref_group_all_display">Общая вкладка групп</string>
     <string name="summary_pref_group_all_display">Показывать дополнительную вкладку со всеми профилями групп</string>
 
@@ -409,7 +406,7 @@
     <string name="routing_simple_mode_info_proxy_selected">Через прокси идут только выбранные сайты/приложения, остальное — напрямую.</string>
     <string name="routing_simple_mode_info_bypass_selected">Выбранные сайты/приложения идут напрямую, остальной трафик — через прокси.</string>
     <string name="routing_trusted_wifi_title">Доверенный Wi-Fi → напрямую</string>
-    <string name="routing_trusted_wifi_subtitle">В этих сетях весь трафик идёт напрямую, минуя прокси — перебивает режим маршрутизации ниже</string>
+    <string name="routing_trusted_wifi_subtitle">В этих сетях весь трафик идёт напрямую, минуя прокси</string>
     <string name="routing_trusted_wifi_ssid_hint">Имя сети (SSID), по одному на строку или через запятую</string>
     <string name="routing_trusted_wifi_background_location_hint">Чтобы переключение работало в фоне, выберите в настройках системы для геолокации "Разрешить всегда"</string>
     <string name="routing_geofile_status_updated">%1$s — обновлён %2$s</string>

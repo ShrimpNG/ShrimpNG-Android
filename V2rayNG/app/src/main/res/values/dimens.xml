@@ -42,4 +42,19 @@
     <!-- The dock's icons when a large font leaves no room for labels (FloatingDockController.fitWidth). -->
     <dimen name="dock_icon_size_large">24dp</dimen>
     <dimen name="dock_tab_padding">12dp</dimen>
+
+    <!-- Navigation rail (layout_nav_rail.xml), the dock's place on wide windows: M3 Expressive's
+         collapsed rail, values as in Material's own tokens (m3_comp_nav_rail_*) -->
+    <dimen name="nav_rail_width">96dp</dimen>
+    <dimen name="nav_rail_top_space">44dp</dimen>
+    <dimen name="nav_rail_indicator_width">56dp</dimen>
+    <dimen name="nav_rail_indicator_height">32dp</dimen>
+    <dimen name="nav_rail_item_padding">6dp</dimen>
+    <dimen name="nav_rail_item_gap">4dp</dimen>
+
+    <!-- Главное in two panes (layout-w720dp-land/fragment_home.xml): bounds on the side pane, which
+         otherwise ends at the middle of the window. Below 320dp the subscription card's name
+         shrinks to a few letters beside its three buttons. -->
+    <dimen name="home_side_pane_min_width">320dp</dimen>
+    <dimen name="home_side_pane_max_width">420dp</dimen>
 </resources>

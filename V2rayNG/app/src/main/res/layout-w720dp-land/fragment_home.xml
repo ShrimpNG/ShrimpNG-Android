@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Главное on a wide window in landscape (Pixel Fold unfolded or its cover screen on its side,
+     tablets, larger phones on their side): two panes. On the side, the connect button and the
+     active subscription's card, which stay in view while the servers scroll; HomeFragment ends
+     this pane at the middle of the window, which on a foldable is the fold. The other pane is
+     layout/fragment_home.xml's list part, same ids.
+
+     From 720dp, not from 600dp as the rail: below that, after the rail and a side navigation bar,
+     one of the panes would be too narrow for its cards, so those windows keep one column.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/page_home"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="horizontal">
+
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/pane_side"
+        android:layout_width="@dimen/home_side_pane_min_width"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="@dimen/padding_spacing_dp16">
+
+            <include
+                android:id="@+id/connection_hub"
+                layout="@layout/layout_connection_hub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/padding_spacing_dp16"
+                android:layout_marginTop="@dimen/padding_spacing_dp12"
+                android:layout_marginEnd="@dimen/padding_spacing_dp8" />
+
+            <include
+                android:id="@+id/subscription_card"
+                layout="@layout/layout_subscription_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/padding_spacing_dp16"
+                android:layout_marginTop="@dimen/padding_spacing_dp12"
+                android:layout_marginEnd="@dimen/padding_spacing_dp8" />
+
+        </LinearLayout>
+
+    </androidx.core.widget.NestedScrollView>
+
+    <FrameLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1">
+
+        <LinearLayout
+            android:id="@+id/layout_active_subscription"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical">
+
+            <HorizontalScrollView
+                android:id="@+id/scroll_subscription_chips"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="@dimen/padding_spacing_dp8"
+                android:paddingTop="@dimen/padding_spacing_dp12"
+                android:paddingEnd="@dimen/padding_spacing_dp16"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chip_group_subscriptions"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:singleLine="true"
+                    app:singleSelection="true"
+                    app:selectionRequired="true" />
+
+            </HorizontalScrollView>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/recycler_servers"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:paddingStart="@dimen/padding_spacing_dp8"
+                android:paddingTop="@dimen/padding_spacing_dp8"
+                android:paddingEnd="@dimen/padding_spacing_dp16"
+                android:paddingBottom="@dimen/padding_spacing_dp16"
+                android:scrollbars="vertical" />
+
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/layout_empty"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="@dimen/padding_spacing_dp24"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tv_empty_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/shrimp_no_active_subscription"
+                android:gravity="center"
+                android:textAppearance="?attr/textAppearanceHeadlineSmallEmphasized"
+                android:textColor="?attr/colorOnSurface" />
+
+            <TextView
+                android:id="@+id/tv_empty_hint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/padding_spacing_dp8"
+                android:gravity="center"
+                android:text="@string/shrimp_no_active_subscription_hint"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                android:textColor="?attr/colorOnSurfaceVariant" />
+
+            <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+                android:id="@+id/btn_empty_action"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/padding_spacing_dp16"
+                style="@style/Widget.Material3.ExtendedFloatingActionButton.Icon.Primary"
+                app:icon="@drawable/ic_add_24dp"
+                android:text="@string/shrimp_go_to_subscriptions" />
+
+        </LinearLayout>
+
+    </FrameLayout>
+
+</LinearLayout>

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.core.view.doOnLayout
+import androidx.core.view.updateLayoutParams
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import android.os.Handler
@@ -73,10 +74,17 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         FragmentHomeBinding.inflate(inflater, container, false)
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        keepClearOfDock(listOf(binding.recyclerServers, binding.layoutEmpty))
+        keepClearOfDock(listOfNotNull(binding.recyclerServers, binding.layoutEmpty, binding.paneSide))
         serverAdapter = HomeServerAdapter(ActivityAdapterListener())
         binding.recyclerServers.layoutManager = LinearLayoutManager(requireContext())
-        binding.recyclerServers.adapter = androidx.recyclerview.widget.ConcatAdapter(subscriptionCardAdapter, serverAdapter)
+        // In two panes (layout-w720dp-land) the subscription card stands beside the list, under the
+        // connect button; otherwise it is the list's first row and scrolls away with it.
+        binding.recyclerServers.adapter = if (binding.subscriptionCard != null) {
+            serverAdapter
+        } else {
+            androidx.recyclerview.widget.ConcatAdapter(subscriptionCardAdapter, serverAdapter)
+        }
+        binding.paneSide?.let { endAtMiddle(it) }
 
         binding.connectionHub.btnConnection.apply {
             setFillColor(com.google.android.material.color.MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimaryContainer))
@@ -119,6 +127,32 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         if (::serverAdapter.isInitialized) serverAdapter.clearTransientUi()
     }
 
+    /**
+     * Ends the side pane at the middle of the window, which on a book-style foldable is the fold:
+     * the cards then stay off the crease. Within bounds: no narrower than the subscription card
+     * needs (the list takes what is left; from 720dp there is enough left), no wider than the card
+     * is worth on a large tablet.
+     */
+    private fun endAtMiddle(pane: View) {
+        val page = binding.root
+        page.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val origin = IntArray(2).also { page.getLocationInWindow(it) }
+            val middle = page.rootView.width / 2
+            val wanted = if (page.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
+                origin[0] + page.width - middle
+            } else {
+                middle - origin[0]
+            }
+            val min = page.resources.getDimensionPixelSize(R.dimen.home_side_pane_min_width)
+            val max = page.resources.getDimensionPixelSize(R.dimen.home_side_pane_max_width)
+            val width = wanted.coerceIn(min, max)
+            if (width != pane.layoutParams.width) {
+                // Not in the middle of this layout pass: the change asks for another one.
+                page.post { pane.updateLayoutParams { this.width = width } }
+            }
+        }
+    }
+
     override fun onDestroyView() {
         clearTransientUi()
         timerHandler.removeCallbacks(timerTick)
@@ -136,7 +170,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
 
         timerHandler.removeCallbacks(timerTick)
         // The traffic bar's wave follows the connection.
-        subscriptionCardAdapter.notifyItemChanged(0)
+        rebindSubscriptionCard()
         hub.btnConnection.contentDescription = getString(if (isRunning) R.string.action_stop_service else R.string.tasker_start_service)
         hub.btnConnection.setMorphed(isRunning)
         hub.btnConnection.setSpinning(isRunning)
@@ -165,12 +199,14 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         val subItem = MmkvManager.decodeSubscription(mainViewModel.subscriptionId)
         if (subItem == null) {
             binding.layoutActiveSubscription.visibility = View.GONE
+            binding.subscriptionCard?.root?.visibility = View.GONE
             binding.layoutEmpty.visibility = View.VISIBLE
             bindEmptyState()
             return
         }
 
         binding.layoutActiveSubscription.visibility = View.VISIBLE
+        binding.subscriptionCard?.root?.visibility = View.VISIBLE
         binding.layoutEmpty.visibility = View.GONE
         bindSubscriptionChips(mainViewModel.subscriptionId)
         bindSubscriptionCard(subItem)
@@ -245,7 +281,22 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
     }
 
     private fun bindSubscriptionCard(subItem: SubscriptionItem) {
-        subscriptionCardAdapter.bind { card -> bindSubscriptionCardView(card, subItem) }
+        val binder = { card: com.v2ray.ang.databinding.LayoutSubscriptionCardBinding -> bindSubscriptionCardView(card, subItem) }
+        val side = binding.subscriptionCard
+        if (side != null) {
+            sideCardBinder = binder
+            binder(side)
+        } else {
+            subscriptionCardAdapter.bind(binder)
+        }
+    }
+
+    /** The card in the side pane has no adapter to remember how it was bound; this does. */
+    private var sideCardBinder: ((com.v2ray.ang.databinding.LayoutSubscriptionCardBinding) -> Unit)? = null
+
+    private fun rebindSubscriptionCard() {
+        val side = binding.subscriptionCard
+        if (side != null) sideCardBinder?.invoke(side) else subscriptionCardAdapter.notifyItemChanged(0)
     }
 
     private fun bindSubscriptionCardView(card: com.v2ray.ang.databinding.LayoutSubscriptionCardBinding, subItem: SubscriptionItem) {
@@ -508,7 +559,9 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         }
         val position = mainViewModel.serversCache.indexOfFirst { it.guid == selectedGuid }
         if (position >= 0) {
-            binding.recyclerServers.smoothScrollToPosition(position)
+            // Past the subscription card, when it is the list's first row.
+            val cardRows = if (binding.subscriptionCard == null) 1 else 0
+            binding.recyclerServers.smoothScrollToPosition(position + cardRows)
         } else {
             ownerActivity.toast(R.string.toast_server_not_found_in_group)
         }
