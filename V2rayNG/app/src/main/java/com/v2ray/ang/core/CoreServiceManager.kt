@@ -799,6 +799,9 @@ object CoreServiceManager {
         }
 
         control.onCoreReloaded(refresh)
+        // The connection log's switch reaches the core by a reload like any other setting; the
+        // recorder has to follow it, as it does on a start.
+        ConnectionLogRecorder.start(service)
         val serverChanged = guid != currentGuid
         currentGuid = guid
         currentConfig = config
