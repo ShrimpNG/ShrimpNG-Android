@@ -4,6 +4,8 @@
      selected one gets an indicator with its icon, and a separate circle for Settings. It floats
      over the tab content, which pads its scrolling content by MainActivity.onDockInset. Selected
      state, colours and ripples are set by FloatingDockController.
+     The tabs don't clip to their padding: a held tab's icon and label grow by a tenth
+     (FloatingDockController.lift), and the label's end, sitting right at the padding, was cut off.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -30,6 +32,7 @@
         <LinearLayout
             android:id="@+id/dock_tab_home"
             android:layout_width="wrap_content"
+            android:clipToPadding="false"
             android:layout_height="match_parent"
             android:contentDescription="@string/tab_home"
             android:gravity="center"
@@ -58,6 +61,7 @@
         <LinearLayout
             android:id="@+id/dock_tab_subscriptions"
             android:layout_width="wrap_content"
+            android:clipToPadding="false"
             android:layout_height="match_parent"
             android:contentDescription="@string/tab_subscriptions"
             android:gravity="center"
@@ -86,6 +90,7 @@
         <LinearLayout
             android:id="@+id/dock_tab_rules"
             android:layout_width="wrap_content"
+            android:clipToPadding="false"
             android:layout_height="match_parent"
             android:contentDescription="@string/tab_rules"
             android:gravity="center"
