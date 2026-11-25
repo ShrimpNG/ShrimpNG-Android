@@ -56,6 +56,9 @@ class HomeServerAdapter(
         /** A regional-indicator flag emoji at the start of a name, with the space after it. */
         val LEADING_FLAG = Regex("^\\s*[\\x{1F1E6}-\\x{1F1FF}]{2}\\s*")
 
+        /** Between the protocol, the description and the address on a card's second line. */
+        const val SEPARATOR = " · "
+
         /**
          * Grace period before the ring appears at all. A tap-to-select lifts well inside this
          * window, so selecting a server never flashes a stub of the edit ring.
@@ -276,17 +279,22 @@ class HomeServerAdapter(
             val profile = item.profile
 
             binding.tvServerName.text = profile.remarks
-            val serverDescription = profile.serverDescription?.nullIfBlank()
-            binding.tvServerDescription.text = serverDescription
-            binding.tvServerDescription.visibility = if (serverDescription == null) View.GONE else View.VISIBLE
             val protocol = getProtocolLabel(profile)
             binding.tvServerProtocol.text = protocol
             binding.tvServerProtocol.visibility = if (protocol.isEmpty()) View.GONE else View.VISIBLE
             binding.tvServerProtocol.setOnClickListener { showProtocolInfo(profile) }
 
-            val address = getAddress(profile)
-            binding.tvServerDetail.text = address
-            binding.tvServerDetail.visibility = if (address.isEmpty()) View.GONE else View.VISIBLE
+            // The second line: protocol, then the provider's description, then the address, all
+            // on one line cut with an ellipsis. Kept even when empty (INVISIBLE), so a card never
+            // changes height with what it has to say.
+            val detail = listOfNotNull(
+                profile.serverDescription?.nullIfBlank(),
+                getAddress(profile).nullIfBlank(),
+            ).joinToString(SEPARATOR)
+            binding.tvServerDetail.text = if (protocol.isNotEmpty() && detail.isNotEmpty()) SEPARATOR + detail else detail
+            binding.tvServerDetail.visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
+            binding.layoutServerMeta.visibility =
+                if (protocol.isEmpty() && detail.isEmpty()) View.INVISIBLE else View.VISIBLE
 
             // Formatted here rather than on the DTO, which has no Context and so could only ever
             // emit an untranslated "ms" — and "-1ms" for a failure, which reads as a measurement
@@ -604,21 +612,23 @@ class HomeServerAdapter(
         }
 
         /**
-         * The chip's label: the protocol alone, never "VLESS / ws / reality".
+         * The protocol as the card shows it: the protocol alone, never "VLESS / ws / reality".
          *
          * The transport and encryption used to be appended, which made rows disagree for no reason
          * the user could see — a subscription entry is a raw config that only ever knew its
          * protocol, so it read "VLESS" where an identical local server read "VLESS / reality".
-         * That detail moved into the dialog behind the chip rather than being dropped.
+         * That detail moved into the dialog behind the label rather than being dropped.
+         *
+         * A balancer gets one too: the protocol of its first proxy outbound (CustomFmt stores it
+         * in customProtocol), since its members are the same kind of server.
          */
         private fun getProtocolLabel(profile: ProfileItem): String {
-            if (isBalancer(profile)) return ""
             // The resolved type, not profile.configType: a subscription entry is stored as CUSTOM
             // and carries its real protocol in customProtocol, so reading configType here labelled
             // most of the list "CUSTOM" while the dialog behind it correctly described VLESS.
             return resolveProtocolType(profile)?.name
                 ?: profile.customProtocol?.uppercase()
-                ?: profile.configType.name
+                ?: if (isBalancer(profile)) "" else profile.configType.name
         }
 
         /**

@@ -132,55 +132,40 @@
                     android:textColor="?attr/colorOnSurface"
                     tools:text="Server remark" />
 
-                <TextView
-                    android:id="@+id/tv_server_description"
+                <!-- Always exactly two lines, so every card has the same height: the name, then the
+                     protocol followed by the description and the address. When that second line
+                     has nothing to say it is left INVISIBLE, never GONE. -->
+                <LinearLayout
+                    android:id="@+id/layout_server_meta"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:textAppearance="?attr/textAppearanceBodySmall"
-                    android:textColor="?attr/colorOnSurfaceVariant"
-                    android:visibility="gone"
-                    tools:text="Быстрые серверы в Европе"
-                    tools:visibility="visible" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/padding_spacing_dp4"
-                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
+                    <!-- Plain text in the theme's primary colour, no chip; tapping it explains the
+                         protocol, as the chip did. -->
                     <TextView
                         android:id="@+id/tv_server_protocol"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_protocol_chip"
+                        android:background="?attr/selectableItemBackgroundBorderless"
                         android:clickable="true"
-                        android:drawableEnd="@drawable/ic_info_10dp"
-                        android:drawablePadding="2dp"
-                        android:drawableTint="?attr/colorOnSecondaryContainer"
                         android:focusable="true"
-                        android:gravity="center"
-                        android:minHeight="18dp"
-                        android:paddingHorizontal="5dp"
-                        android:textAppearance="?attr/textAppearanceLabelSmall"
-                        android:textColor="?attr/colorOnSecondaryContainer"
-                        android:textSize="9sp"
-                        tools:text="HY2" />
+                        android:maxLines="1"
+                        android:textAppearance="?attr/textAppearanceLabelMedium"
+                        android:textColor="?attr/colorPrimary"
+                        tools:text="VLESS" />
 
                     <TextView
                         android:id="@+id/tv_server_detail"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:layout_marginStart="@dimen/padding_spacing_dp6"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:textAppearance="?attr/textAppearanceBodySmall"
                         android:textColor="?attr/colorOnSurfaceVariant"
-                        tools:text="example.com:443" />
+                        tools:text=" · Приватная локация · example.com:443" />
 
                 </LinearLayout>
 
