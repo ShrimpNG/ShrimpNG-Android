@@ -21,7 +21,9 @@ object SocksFmt : FmtBase() {
         if (uri.idnHost.isEmpty()) return null
         if (uri.port <= 0) return null
 
-        config.remarks = Utils.decodeURIComponent(uri.fragment.orEmpty()).let { it.ifEmpty { "none" } }
+        val (remarks, serverDescription) = parseFragment(uri.rawFragment)
+        config.remarks = remarks
+        config.serverDescription = serverDescription
         config.server = uri.idnHost
         config.serverPort = uri.port.toString()
 

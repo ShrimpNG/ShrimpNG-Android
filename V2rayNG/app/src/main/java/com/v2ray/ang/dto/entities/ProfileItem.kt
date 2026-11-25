@@ -12,6 +12,13 @@ data class ProfileItem(
 
     var remarks: String = "",
     var description: String? = null,
+    /**
+     * The short caption some providers (INCY and compatible clients) attach to a share link's
+     * name, after a literal '?' in the fragment: `#name?serverDescription=<base64>`. Shown under
+     * the server name in the list; unrelated to [description], which this app generates itself
+     * from the address.
+     */
+    var serverDescription: String? = null,
     var server: String? = null,
     var serverPort: String? = null,
 

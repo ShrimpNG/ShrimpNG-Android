@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A placeholder entry some subscriptions insert purely as a label — a category header or an
+     announcement — not a real server (see Utils.isPlaceholderServerAddress). Plain text, no
+     card, no flag, no badge, not selectable, matching how INCY renders the same convention:
+     the name with the number of servers under it, and the panel's server description below.
+     The same 12dp of space above and below: the card above already ends in its own 8dp margin,
+     so 4dp of top padding here, and 4dp padding plus 8dp margin below to the next card. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="@dimen/padding_spacing_dp8"
+    android:orientation="vertical"
+    android:paddingHorizontal="@dimen/padding_spacing_dp12"
+    android:paddingTop="@dimen/padding_spacing_dp4"
+    android:paddingBottom="@dimen/padding_spacing_dp4">
+
+    <TextView
+        android:id="@+id/tv_placeholder_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textAppearance="?attr/textAppearanceTitleSmall"
+        android:textColor="?attr/colorOnSurface"
+        tools:text="⇊ Основные ⇊ · 11" />
+
+    <TextView
+        android:id="@+id/tv_placeholder_description"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textAppearance="?attr/textAppearanceBodySmall"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:visibility="gone"
+        tools:text="Обычный сценарий использования"
+        tools:visibility="visible" />
+</LinearLayout>

@@ -8,6 +8,9 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.drawable.Animatable
 import android.os.SystemClock
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -33,6 +36,8 @@ import com.v2ray.ang.extension.nullIfBlank
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.FavoritesManager
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.databinding.ItemHomeServerPlaceholderBinding
+import com.v2ray.ang.util.Utils
 import kotlin.math.abs
 
 /**
@@ -42,9 +47,15 @@ import kotlin.math.abs
  */
 class HomeServerAdapter(
     private val listener: MainAdapterListener,
-) : RecyclerView.Adapter<HomeServerAdapter.ViewHolder>() {
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private companion object {
+        const val VIEW_TYPE_SERVER = 0
+        const val VIEW_TYPE_PLACEHOLDER = 1
+
+        /** A regional-indicator flag emoji at the start of a name, with the space after it. */
+        val LEADING_FLAG = Regex("^\\s*[\\x{1F1E6}-\\x{1F1FF}]{2}\\s*")
+
         /**
          * Grace period before the ring appears at all. A tap-to-select lifts well inside this
          * window, so selecting a server never flashes a stub of the edit ring.
@@ -85,19 +96,21 @@ class HomeServerAdapter(
         openHolder = null
     }
 
-    override fun onViewAttachedToWindow(holder: ViewHolder) {
+    override fun onViewAttachedToWindow(holder: RecyclerView.ViewHolder) {
         super.onViewAttachedToWindow(holder)
-        attachedHolders += holder
+        if (holder is ViewHolder) attachedHolders += holder
     }
 
-    override fun onViewDetachedFromWindow(holder: ViewHolder) {
-        attachedHolders -= holder
-        holder.resetTransientUi()
+    override fun onViewDetachedFromWindow(holder: RecyclerView.ViewHolder) {
+        if (holder is ViewHolder) {
+            attachedHolders -= holder
+            holder.resetTransientUi()
+        }
         super.onViewDetachedFromWindow(holder)
     }
 
-    override fun onViewRecycled(holder: ViewHolder) {
-        holder.resetTransientUi()
+    override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+        if (holder is ViewHolder) holder.resetTransientUi()
         super.onViewRecycled(holder)
     }
 
@@ -128,13 +141,55 @@ class HomeServerAdapter(
 
     override fun getItemCount() = data.size
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
+    /**
+     * A placeholder entry (see [Utils.isPlaceholderServerAddress]) is a line some subscriptions
+     * use purely as a label — a category header or an announcement — never a real server: no
+     * card, no flag, no badge, and it isn't selectable.
+     */
+    override fun getItemViewType(position: Int): Int {
+        val profile = data[position].profile
+        return if (Utils.isPlaceholderServerAddress(profile.server)) VIEW_TYPE_PLACEHOLDER else VIEW_TYPE_SERVER
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        if (viewType == VIEW_TYPE_PLACEHOLDER) {
+            val binding = ItemHomeServerPlaceholderBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            return PlaceholderViewHolder(binding)
+        }
         val binding = ItemHomeServerBinding.inflate(LayoutInflater.from(parent.context), parent, false)
         return ViewHolder(binding)
     }
 
-    override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        holder.bind(data[position], position)
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        when (holder) {
+            is ViewHolder -> holder.bind(data[position], position)
+            is PlaceholderViewHolder -> holder.bind(data[position])
+        }
+    }
+
+    inner class PlaceholderViewHolder(binding: ItemHomeServerPlaceholderBinding) :
+        RecyclerView.ViewHolder(binding.root) {
+        private val text = binding.tvPlaceholderText
+        private val description = binding.tvPlaceholderDescription
+
+        fun bind(item: ServersCache) {
+            // A provider puts a flag in front of a header only because its panel wants one on
+            // every host; INCY doesn't draw it on a header, and a flag says nothing about a group.
+            val title = item.profile.remarks.replace(LEADING_FLAG, "").ifBlank { item.profile.remarks }
+            text.text = if (item.categoryCount > 0) {
+                val muted = com.google.android.material.color.MaterialColors.getColor(
+                    text, com.google.android.material.R.attr.colorOnSurfaceVariant
+                )
+                SpannableStringBuilder(title).apply {
+                    append(" · ${item.categoryCount}", ForegroundColorSpan(muted), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            } else {
+                title
+            }
+            val caption = item.profile.serverDescription?.nullIfBlank()
+            description.text = caption
+            description.visibility = if (caption == null) View.GONE else View.VISIBLE
+        }
     }
 
     inner class ViewHolder(private val binding: ItemHomeServerBinding) : RecyclerView.ViewHolder(binding.root) {
@@ -221,6 +276,9 @@ class HomeServerAdapter(
             val profile = item.profile
 
             binding.tvServerName.text = profile.remarks
+            val serverDescription = profile.serverDescription?.nullIfBlank()
+            binding.tvServerDescription.text = serverDescription
+            binding.tvServerDescription.visibility = if (serverDescription == null) View.GONE else View.VISIBLE
             val protocol = getProtocolLabel(profile)
             binding.tvServerProtocol.text = protocol
             binding.tvServerProtocol.visibility = if (protocol.isEmpty()) View.GONE else View.VISIBLE

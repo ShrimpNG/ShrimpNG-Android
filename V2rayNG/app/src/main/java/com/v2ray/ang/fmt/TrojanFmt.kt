@@ -19,7 +19,9 @@ object TrojanFmt : FmtBase() {
         val config = ProfileItem.create(EConfigType.TROJAN)
 
         val uri = URI(Utils.fixIllegalUrl(str))
-        config.remarks = Utils.decodeURIComponent(uri.fragment.orEmpty()).let { it.ifEmpty { "none" } }
+        val (remarks, serverDescription) = parseFragment(uri.rawFragment)
+        config.remarks = remarks
+        config.serverDescription = serverDescription
         config.server = uri.idnHost
         config.serverPort = uri.port.toString()
         config.password = uri.userInfo

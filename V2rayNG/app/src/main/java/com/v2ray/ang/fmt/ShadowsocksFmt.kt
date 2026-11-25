@@ -34,7 +34,9 @@ object ShadowsocksFmt : FmtBase() {
         if (uri.port <= 0) return null
         if (uri.userInfo.isNullOrEmpty()) return null
 
-        config.remarks = Utils.decodeURIComponent(uri.fragment.orEmpty()).let { it.ifEmpty { "none" } }
+        val (remarks, serverDescription) = parseFragment(uri.rawFragment)
+        config.remarks = remarks
+        config.serverDescription = serverDescription
         config.server = uri.idnHost
         config.serverPort = uri.port.toString()
 
@@ -80,8 +82,10 @@ object ShadowsocksFmt : FmtBase() {
         val indexSplit = result.indexOf("#")
         if (indexSplit > 0) {
             try {
-                config.remarks =
-                    Utils.decodeURIComponent(result.substring(indexSplit + 1, result.length))
+                val (remarks, serverDescription) =
+                    parseFragment(result.substring(indexSplit + 1, result.length))
+                config.remarks = remarks
+                config.serverDescription = serverDescription
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "Failed to decode remarks in SS legacy URL", e)
             }

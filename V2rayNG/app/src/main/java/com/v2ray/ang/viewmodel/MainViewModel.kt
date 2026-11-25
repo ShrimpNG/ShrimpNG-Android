@@ -158,11 +158,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: PatternSyntaxException) {
             null // Fallback to literal search if regex is invalid
         }
-        for (guid in serverList) {
-            val profile = MmkvManager.decodeServerConfig(guid) ?: continue
+        // Decoded once in the provider's order, before the search filter and the favorites sort,
+        // so a category header's count reflects the subscription, not the current view of it.
+        val decoded = serverList.mapNotNull { guid ->
+            MmkvManager.decodeServerConfig(guid)?.let { guid to it }
+        }
+        val categoryCounts = Utils.categoryMemberCounts(decoded.map { it.second })
+
+        decoded.forEachIndexed { index, (guid, profile) ->
+            val item = ServersCache(guid, profile, categoryCounts[index])
             if (kw.isEmpty()) {
-                serversCache.add(ServersCache(guid, profile))
-                continue
+                serversCache.add(item)
+                return@forEachIndexed
             }
 
             val remarks = profile.remarks
@@ -174,15 +181,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 || server.matchesPattern(searchRegex, kw)
                 || protocol.matchesPattern(searchRegex, kw)
             ) {
-                serversCache.add(ServersCache(guid, profile))
+                serversCache.add(item)
             }
         }
 
         // Starred servers float to the top, overriding whatever order the provider sent. The sort
-        // is stable, so within each group the provider's own ordering is left untouched.
+        // is stable, so within each group the provider's own ordering is left untouched. A
+        // category header stays where it is even if it was starred before it was recognized as
+        // one: moved to the top it would no longer head anything.
         val favorites = FavoritesManager.all()
         if (favorites.isNotEmpty()) {
-            serversCache.sortBy { if (FavoritesManager.keyOf(it.profile) in favorites) 0 else 1 }
+            serversCache.sortBy {
+                val starred = FavoritesManager.keyOf(it.profile) in favorites
+                if (starred && !Utils.isPlaceholderServerAddress(it.profile.server)) 0 else 1
+            }
         }
     }
 

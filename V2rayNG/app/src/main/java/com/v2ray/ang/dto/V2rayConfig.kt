@@ -20,7 +20,13 @@ data class V2rayConfig(
     var fakedns: Any? = null,
     val browserForwarder: Any? = null,
     var observatory: Any? = null,
-    var burstObservatory: Any? = null
+    var burstObservatory: Any? = null,
+    /**
+     * INCY's "Full Xray configs" convention: a short caption shown under the server name,
+     * carried as plain JSON here rather than the share-link fragment encoding other protocols
+     * use (see FmtBase.parseFragment) since a raw provider config has no such fragment.
+     */
+    var meta: MetaBean? = null
 ) {
 
     /**
@@ -35,6 +41,10 @@ data class V2rayConfig(
     companion object {
         const val VERBATIM_PLACEHOLDER = "shrimp-verbatim"
     }
+
+    data class MetaBean(
+        var serverDescription: String? = null
+    )
 
     data class LogBean(
         val access: String? = null,
@@ -91,6 +101,15 @@ data class V2rayConfig(
             var port: Int? = null,
             var level: Int? = null,
             var email: String? = null,
+            /**
+             * The classic "vnext"/"servers" form nearly every provider's raw JSON uses for
+             * VLESS/VMess and Trojan/Shadowsocks respectively — present here only so
+             * [getServerAddress]/[getServerPort] can read a raw config's real destination (for
+             * the server list's address line and placeholder detection). The core itself never
+             * reads these: a raw outbound is spliced in verbatim (see verbatimOutbounds).
+             */
+            var vnext: List<VnextBean>? = null,
+            var servers: List<ServerEntryBean>? = null,
             /*HTTP/SOCKS*/
             var user: String? = null,
             var pass: String? = null,
@@ -118,6 +137,16 @@ data class V2rayConfig(
                 var publicKey: String = "",
                 var preSharedKey: String? = null,
                 var endpoint: String = ""
+            )
+
+            data class VnextBean(
+                var address: String? = null,
+                var port: Int? = null
+            )
+
+            data class ServerEntryBean(
+                var address: String? = null,
+                var port: Int? = null
             )
         }
 
@@ -325,7 +354,9 @@ data class V2rayConfig(
             return if (protocol.equals(EConfigType.WIREGUARD.name, true)) {
                 settings?.peers?.firstOrNull()?.endpoint?.substringBeforeLast(":")
             } else {
-                settings?.address as? String
+                settings?.vnext?.firstOrNull()?.address
+                    ?: settings?.servers?.firstOrNull()?.address
+                    ?: settings?.address as? String
             }
         }
 
@@ -333,7 +364,9 @@ data class V2rayConfig(
             return if (protocol.equals(EConfigType.WIREGUARD.name, true)) {
                 settings?.peers?.firstOrNull()?.endpoint?.substringAfterLast(":")?.toIntOrNull()
             } else {
-                settings?.port
+                settings?.vnext?.firstOrNull()?.port
+                    ?: settings?.servers?.firstOrNull()?.port
+                    ?: settings?.port
             }
         }
 

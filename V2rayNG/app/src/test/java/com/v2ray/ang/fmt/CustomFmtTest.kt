@@ -1,7 +1,9 @@
 package com.v2ray.ang.fmt
 
+import com.v2ray.ang.util.Utils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -77,5 +79,102 @@ class CustomFmtTest {
 
         assertNull(result.balancerMemberCount)
         assertNull(result.balancerStrategyType)
+    }
+
+    // ==================== meta.serverDescription (INCY full-config caption) ====================
+
+    @Test
+    fun test_parse_readsMetaServerDescription() {
+        val json = """
+            {
+              "remarks": "🇰🇵 ⇊ Основные ⇊",
+              "log": {},
+              "inbounds": [],
+              "outbounds": [{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":443,"users":[{"id":"c971ce25-5579-45ab-bcaf-3aedf5c83171"}]}]}}],
+              "routing": { "domainStrategy": "AsIs", "rules": [] },
+              "meta": { "serverDescription": "Категория: основные серверы" }
+            }
+        """.trimIndent()
+
+        val result = CustomFmt.parse(json)
+
+        assertEquals("🇰🇵 ⇊ Основные ⇊", result.remarks)
+        assertEquals("127.0.0.1", result.server)
+        assertEquals("Категория: основные серверы", result.serverDescription)
+    }
+
+    @Test
+    fun test_parse_noMetaLeavesDescriptionNull() {
+        val json = """
+            {
+              "remarks": "No meta here",
+              "log": {},
+              "inbounds": [],
+              "outbounds": [{"tag":"proxy","protocol":"vless"}],
+              "routing": { "domainStrategy": "AsIs", "rules": [] }
+            }
+        """.trimIndent()
+
+        val result = CustomFmt.parse(json)
+
+        assertNull(result.serverDescription)
+    }
+
+    // ==================== vnext/servers address extraction ====================
+
+    @Test
+    fun test_parse_readsAddressFromVnext() {
+        // The real JSON a user's panel sent for a category-header placeholder: loopback address
+        // in the classic vless "vnext" form, which getServerAddress/getServerPort didn't read
+        // before (only the flattened settings.address/port this app's own builder writes).
+        val json = """
+            {
+              "remarks": "🇰🇵 ⇊ Основные ⇊",
+              "log": {},
+              "inbounds": [],
+              "outbounds": [
+                {
+                  "tag": "proxy",
+                  "protocol": "vless",
+                  "settings": {
+                    "vnext": [{"address": "127.0.0.1", "port": 443, "users": [{"id": "c971ce25-5579-45ab-bcaf-3aedf5c83171"}]}]
+                  },
+                  "streamSettings": {
+                    "network": "tcp",
+                    "security": "reality",
+                    "realitySettings": {"serverName": "???.com", "publicKey": "abc"}
+                  }
+                },
+                {"tag": "direct", "protocol": "freedom"},
+                {"tag": "block", "protocol": "blackhole"}
+              ],
+              "routing": { "domainStrategy": "AsIs", "rules": [] }
+            }
+        """.trimIndent()
+
+        val result = CustomFmt.parse(json)
+
+        assertEquals("127.0.0.1", result.server)
+        assertEquals("443", result.serverPort)
+        assertTrue(Utils.isPlaceholderServerAddress(result.server))
+    }
+
+    @Test
+    fun test_parse_readsAddressFromServersArray() {
+        // Trojan/Shadowsocks use "servers" instead of "vnext" for the same thing.
+        val json = """
+            {
+              "remarks": "Trojan server",
+              "log": {},
+              "inbounds": [],
+              "outbounds": [{"tag":"proxy","protocol":"trojan","settings":{"servers":[{"address":"example.com","port":443}]}}],
+              "routing": { "domainStrategy": "AsIs", "rules": [] }
+            }
+        """.trimIndent()
+
+        val result = CustomFmt.parse(json)
+
+        assertEquals("example.com", result.server)
+        assertEquals("443", result.serverPort)
     }
 }

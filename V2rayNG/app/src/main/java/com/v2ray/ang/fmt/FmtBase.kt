@@ -7,6 +7,7 @@ import com.v2ray.ang.extension.nullIfBlank
 import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.Utils
 import java.net.URI
+import java.util.Base64
 
 open class FmtBase {
     /**
@@ -31,7 +32,55 @@ open class FmtBase {
             config.serverPort
         )
 
-        return "${url}${query}#${Utils.encodeURIComponent(config.remarks)}"
+        return "${url}${query}#${encodeFragment(config)}"
+    }
+
+    /**
+     * Splits a share-link fragment into the display name and an optional caption, in the format
+     * INCY and compatible clients use: `#name?serverDescription=<base64>`, the two parts joined
+     * by a literal (unescaped) '?' — unlike the query string, which is never present here.
+     *
+     * @param rawFragment the fragment exactly as it appeared in the link (not yet percent-decoded)
+     * @return the decoded remarks, and the decoded caption if one was present
+     */
+    fun parseFragment(rawFragment: String?): Pair<String, String?> {
+        val raw = rawFragment.orEmpty()
+        val qIndex = raw.indexOf('?')
+        val namePart = if (qIndex < 0) raw else raw.substring(0, qIndex)
+        val remarks = Utils.decodeURIComponent(namePart).ifEmpty { "none" }
+        if (qIndex < 0) return remarks to null
+
+        val description = raw.substring(qIndex + 1).split("&")
+            .asSequence()
+            .mapNotNull { pair ->
+                val parts = pair.split("=", limit = 2)
+                if (parts.size == 2 && parts[0] == "serverDescription") parts[1] else null
+            }
+            .firstOrNull()
+            ?.let { decodeServerDescription(it) }
+
+        return remarks to description
+    }
+
+    private fun decodeServerDescription(raw: String): String? {
+        val value = try {
+            Utils.decodeURIComponent(raw)
+        } catch (e: Exception) {
+            raw
+        }
+        return runCatching { Base64.getDecoder().decode(value) }
+            .recoverCatching { Base64.getUrlDecoder().decode(value) }
+            .mapCatching { String(it, Charsets.UTF_8) }
+            .getOrNull()
+            ?.nullIfBlank()
+    }
+
+    /** The fragment this profile exports as: its name, plus the caption if it has one. */
+    private fun encodeFragment(config: ProfileItem): String {
+        val name = Utils.encodeURIComponent(config.remarks)
+        val description = config.serverDescription?.nullIfBlank() ?: return name
+        val encoded = Base64.getEncoder().encodeToString(description.toByteArray(Charsets.UTF_8))
+        return "$name?serverDescription=${Utils.encodeURIComponent(encoded)}"
     }
 
     /**

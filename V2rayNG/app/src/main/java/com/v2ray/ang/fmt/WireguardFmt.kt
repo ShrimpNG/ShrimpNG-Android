@@ -23,7 +23,9 @@ object WireguardFmt : FmtBase() {
         if (uri.rawQuery.isNullOrEmpty()) return null
         val queryParam = getQueryParam(uri)
 
-        config.remarks = Utils.decodeURIComponent(uri.fragment.orEmpty()).let { it.ifEmpty { "none" } }
+        val (remarks, serverDescription) = parseFragment(uri.rawFragment)
+        config.remarks = remarks
+        config.serverDescription = serverDescription
         config.server = uri.idnHost
         config.serverPort = uri.port.toString()
 

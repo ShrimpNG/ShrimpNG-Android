@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.text.Editable
 import android.util.Base64
 import android.util.Patterns
+import com.v2ray.ang.dto.entities.ProfileItem
 import android.webkit.URLUtil
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -211,6 +212,41 @@ object Utils {
      */
     fun isPureIpAddress(value: String): Boolean {
         return isIpv4Address(value) || isIpv6Address(value)
+    }
+
+    /**
+     * Loopback and unspecified addresses some subscription providers use for a line that is
+     * meant as plain text — a category header or an announcement — rather than a real server.
+     * Compatible clients (Happ, INCY) render such an entry without a flag, badge or selection;
+     * dialing one over VLESS/Reality to a real destination would never make sense anyway.
+     */
+    private val PLACEHOLDER_SERVER_ADDRESSES = setOf("0.0.0.0", "127.0.0.1", "::", "::1", "localhost")
+
+    /**
+     * Whether [server] is one of [PLACEHOLDER_SERVER_ADDRESSES] — a profile whose remarks is
+     * really just a label, not a usable destination.
+     */
+    fun isPlaceholderServerAddress(server: String?): Boolean {
+        val normalized = server?.trim()?.removeSurrounding("[", "]")?.lowercase() ?: return false
+        return normalized in PLACEHOLDER_SERVER_ADDRESSES
+    }
+
+    /**
+     * For each category header in [profiles] (a placeholder, see [isPlaceholderServerAddress]),
+     * the number of real servers after it up to the next header or the end of its subscription;
+     * 0 for every other entry. [profiles] must be in the provider's order.
+     */
+    fun categoryMemberCounts(profiles: List<ProfileItem>): IntArray {
+        val counts = IntArray(profiles.size)
+        var header = -1
+        profiles.forEachIndexed { index, profile ->
+            when {
+                isPlaceholderServerAddress(profile.server) -> header = index
+                header >= 0 && profile.subscriptionId == profiles[header].subscriptionId -> counts[header]++
+                else -> header = -1
+            }
+        }
+        return counts
     }
 
     /**
