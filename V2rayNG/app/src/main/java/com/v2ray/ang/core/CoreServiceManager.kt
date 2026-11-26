@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -130,6 +131,42 @@ object CoreServiceManager {
         }
 
     /**
+     * The core the running — or starting — connection is on. The VPN service shapes its interface
+     * after it (ryNet reads the tun itself, on its own addresses; Xray through the hev tunnel).
+     */
+    @Volatile
+    private var engine = CoreEngine.Kind.XRAY
+
+    fun activeEngine(): CoreEngine.Kind = engine
+
+    /** Pick the core for the selected server, before the VPN service builds its interface. */
+    fun planEngine() {
+        val selected = resolveSelectedProfile()
+        engine = CoreEngine.plan(selected?.first, selected?.second)
+    }
+
+    private fun coreRunning(): Boolean = coreController.isRunning || RynetCore.isRunning
+
+    private fun measureDelay(url: String): Long =
+        if (RynetCore.isRunning) RynetCore.measureDelay(url) else coreController.measureDelay(url)
+
+    /** Stop whichever core runs. Blocks until it has. */
+    private fun stopCores() {
+        if (RynetCore.isRunning) RynetCore.stop()
+        if (coreController.isRunning) coreController.stopLoop()
+    }
+
+    /**
+     * ryNet's core thread ended without being asked to (its tun loop failed). The server goes to
+     * Xray for the rest of this process rather than into a restart loop on ryNet.
+     */
+    fun onRynetExited(why: String) {
+        LogUtil.e(AppConfig.TAG, "StartCore-Manager: ryNet exited: $why")
+        CoreEngine.reject(currentGuid, "exited: $why")
+        requestRestart("ryNet exited", refresh = false)
+    }
+
+    /**
      * Starts the V2Ray service from a toggle action.
      * @param context The context from which the service is started.
      * @return True if the service was started successfully, false otherwise.
@@ -191,7 +228,7 @@ object CoreServiceManager {
      * Checks if the V2Ray service is running.
      * @return True if the service is running, false otherwise.
      */
-    fun isRunning() = coreController.isRunning
+    fun isRunning() = coreRunning()
 
     /**
      * Gets the name of the currently running server.
@@ -252,7 +289,7 @@ object CoreServiceManager {
      */
     @Throws(Exception::class)
     private fun startContextService(context: Context) {
-        if (coreController.isRunning) {
+        if (coreRunning()) {
             LogUtil.w(AppConfig.TAG, "StartCore-Manager: Core already running")
             return
         }
@@ -338,7 +375,7 @@ object CoreServiceManager {
      */
     fun startCoreLoop(vpnInterface: ParcelFileDescriptor?): Boolean {
         awaitPendingStop()
-        if (coreController.isRunning) {
+        if (coreRunning()) {
             LogUtil.w(AppConfig.TAG, "StartCore-Manager: Core already running")
             return false
         }
@@ -401,9 +438,21 @@ object CoreServiceManager {
 
         NotificationManager.showNotification(currentConfig)
         CoreNativeManager.reconcileBrowserDialer(dialerAddr)
-        coreController.startLoop(result.content, tunFd)
+        if (!startRynetOrFallBack(service, guid, result.content, vpnInterface)) {
+            if (engine == CoreEngine.Kind.RYNET) {
+                // The interface was built for ryNet; Xray needs its own, and the hev tunnel on it.
+                engine = CoreEngine.Kind.XRAY
+                val control = serviceControl?.get() ?: error("Core failed to start")
+                tunFd = control.prepareCoreReload(true)
+                if (tunFd < 0) error("Core failed to start")
+                coreController.startLoop(result.content, tunFd)
+                control.onCoreReloaded(true)
+            } else {
+                coreController.startLoop(result.content, tunFd)
+            }
+        }
 
-        if (!coreController.isRunning) {
+        if (!coreRunning()) {
             error("Core failed to start")
         }
 
@@ -434,6 +483,33 @@ object CoreServiceManager {
     /** Where the browser dialer of this profile listens, or "" when it uses none. */
     private fun browserDialerAddressFor(config: ProfileItem): String =
         if (config.browserDialerMode.isNullOrEmpty()) "" else "127.0.0.1:${Utils.findRandomFreePort()}"
+
+    /**
+     * Start ryNet, if it was planned for this connection and can run [content].
+     *
+     * @return true once ryNet runs. False leaves the start to Xray: [engine] is then still RYNET
+     *   when the interface was built for ryNet and has to be rebuilt for Xray first.
+     */
+    private fun startRynetOrFallBack(
+        service: Service,
+        guid: String,
+        content: String,
+        vpnInterface: ParcelFileDescriptor?,
+    ): Boolean {
+        if (engine != CoreEngine.Kind.RYNET) return false
+        if (service !is VpnService || vpnInterface == null) {
+            engine = CoreEngine.Kind.XRAY
+            return false
+        }
+        val reason = RynetCore.unsupportedReason(content) ?: try {
+            RynetCore.start(service, content, vpnInterface.fd)
+            return true
+        } catch (e: Exception) {
+            e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
+        }
+        CoreEngine.reject(guid, reason)
+        return false
+    }
 
     /** Replace whatever browser dialer is running with the one [config] asks for. Main thread: WebView. */
     private fun startBrowserDialer(service: Service, config: ProfileItem, dialerAddr: String) {
@@ -473,10 +549,10 @@ object CoreServiceManager {
 
         synchronized(coreLock) {
             stopGeneration++
-            if (coreController.isRunning) {
+            if (coreRunning()) {
                 stopJob = CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        coreController.stopLoop()
+                        stopCores()
                     } catch (e: Exception) {
                         LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to stop V2Ray loop", e)
                     }
@@ -512,7 +588,7 @@ object CoreServiceManager {
      * Go side format: tag,direction,value;tag,direction,value;
      */
     fun queryAllOutboundTrafficStats(): List<OutboundTrafficStat> {
-        val payload = coreController.queryAllOutboundTrafficStats()
+        val payload = if (RynetCore.isRunning) RynetCore.queryTraffic() else coreController.queryAllOutboundTrafficStats()
 
         val result = ArrayList<OutboundTrafficStat>()
 
@@ -574,10 +650,10 @@ object CoreServiceManager {
             // Long enough for the core to have finished coming up; the probe would otherwise race
             // the very startup it is meant to be judging.
             delay(FINGERPRINT_PROBE_DELAY_MS)
-            if (coreController.isRunning == false) return@launch
+            if (coreRunning() == false) return@launch
 
             val reachable = runCatching {
-                coreController.measureDelay(SettingsManager.getDelayTestUrl())
+                measureDelay(SettingsManager.getDelayTestUrl())
             }.getOrDefault(-1L) >= 0
 
             if (reachable) {
@@ -621,7 +697,7 @@ object CoreServiceManager {
      */
     fun checkTunnelHealth(reason: String) {
         if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_TUNNEL_WATCHDOG, true)) return
-        if (!coreController.isRunning) return
+        if (!coreRunning()) return
         val service = getService() ?: return
         val profile = currentConfig ?: return
         // The search reconnects on its own and judges each attempt itself.
@@ -632,7 +708,7 @@ object CoreServiceManager {
             if (watchdogJob?.isActive == true) return
             watchdogJob = CoroutineScope(Dispatchers.IO).launch {
                 delay(WATCHDOG_PROBE_DELAY_MS)
-                if (!coreController.isRunning) return@launch
+                if (!coreRunning()) return@launch
                 if (!hasUsableNetwork(service)) {
                     LogUtil.i(AppConfig.TAG, "Watchdog: no network after $reason, nothing to judge")
                     return@launch
@@ -642,7 +718,7 @@ object CoreServiceManager {
                 // Once more, on the other URL, before deciding: the first attempt may have hit
                 // the tail of the wake-up rather than a dead tunnel.
                 delay(WATCHDOG_RETRY_DELAY_MS)
-                if (!coreController.isRunning || !hasUsableNetwork(service)) return@launch
+                if (!coreRunning() || !hasUsableNetwork(service)) return@launch
                 if (probeTunnel(second = true)) return@launch
 
                 LogUtil.w(AppConfig.TAG, "Watchdog: tunnel carries no traffic after $reason, reloading core")
@@ -676,7 +752,7 @@ object CoreServiceManager {
     }
 
     private fun probeTunnel(second: Boolean = false): Boolean =
-        runCatching { coreController.measureDelay(SettingsManager.getDelayTestUrl(second)) }
+        runCatching { measureDelay(SettingsManager.getDelayTestUrl(second)) }
             .getOrDefault(-1L) >= 0
 
     /** The service the selected run mode needs: root, VPN or local proxy only. */
@@ -730,7 +806,7 @@ object CoreServiceManager {
     private fun restartNow(reason: String, refresh: Boolean) {
         val control = serviceControl?.get() ?: return
         val generation = stopGeneration
-        if (stopJob?.isActive == true || !coreController.isRunning) {
+        if (stopJob?.isActive == true || !coreRunning()) {
             LogUtil.i(AppConfig.TAG, "Restart ($reason): the core is not running, nothing to restart")
             return
         }
@@ -773,7 +849,18 @@ object CoreServiceManager {
         LogUtil.d(AppConfig.TAG, result.content)
         if (generation != stopGeneration) return
 
-        val tunFd = control.prepareCoreReload(refresh)
+        // The core can change with the server or the settings, and the interface goes with it.
+        var next = if (service is VpnService) CoreEngine.plan(guid, config) else CoreEngine.Kind.XRAY
+        if (next == CoreEngine.Kind.RYNET) {
+            RynetCore.unsupportedReason(result.content)?.let {
+                CoreEngine.reject(guid, it)
+                next = CoreEngine.Kind.XRAY
+            }
+        }
+        if (next != engine) LogUtil.i(AppConfig.TAG, "Restart ($reason): core $engine -> $next")
+        var rebuilt = refresh || next != engine
+        engine = next
+        var tunFd = control.prepareCoreReload(rebuilt)
         if (tunFd < 0) {
             LogUtil.i(AppConfig.TAG, "Restart ($reason): the service is stopping, nothing to reload")
             return
@@ -781,6 +868,18 @@ object CoreServiceManager {
         val dialerAddr = browserDialerAddressFor(config)
 
         var error = swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = true)
+        if (error != null && error != SWAP_ABORTED && engine == CoreEngine.Kind.RYNET) {
+            // ryNet would not take it: the same server on Xray, on an interface built for Xray.
+            CoreEngine.reject(guid, error)
+            engine = CoreEngine.Kind.XRAY
+            rebuilt = true
+            tunFd = control.prepareCoreReload(true)
+            if (tunFd < 0) {
+                LogUtil.i(AppConfig.TAG, "Restart ($reason): the service is stopping, nothing to reload")
+                return
+            }
+            error = swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = false)
+        }
         if (error != null && error != SWAP_ABORTED) {
             LogUtil.w(AppConfig.TAG, "Restart ($reason): core did not come back ($error), trying once more")
             Thread.sleep(RESTART_RETRY_DELAY_MS)
@@ -799,7 +898,7 @@ object CoreServiceManager {
             return
         }
 
-        control.onCoreReloaded(refresh)
+        control.onCoreReloaded(rebuilt)
         // The connection log's switch reaches the core by a reload like any other setting; the
         // recorder has to follow it, as it does on a start.
         ConnectionLogRecorder.start(service)
@@ -842,15 +941,21 @@ object CoreServiceManager {
             if (generation != stopGeneration) return SWAP_ABORTED
             if (stopFirst) {
                 try {
-                    coreController.stopLoop()
+                    stopCores()
                 } catch (e: Exception) {
                     LogUtil.e(AppConfig.TAG, "Restart: stopping the old core failed", e)
                 }
             }
             CoreNativeManager.reconcileBrowserDialer(dialerAddr)
             return try {
-                coreController.startLoop(content, tunFd)
-                if (coreController.isRunning) null else "Core failed to start"
+                if (engine == CoreEngine.Kind.RYNET) {
+                    val vpn = serviceControl?.get()?.getService() as? VpnService ?: return "no VPN service"
+                    RynetCore.start(vpn, content, tunFd)
+                    null
+                } else {
+                    coreController.startLoop(content, tunFd)
+                    if (coreController.isRunning) null else "Core failed to start"
+                }
             } catch (e: Exception) {
                 e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
             }
@@ -876,7 +981,7 @@ object CoreServiceManager {
         }
         stopped.await(PENDING_STOP_WAIT_MS * 2, TimeUnit.MILLISECONDS)
         val deadline = System.currentTimeMillis() + PENDING_STOP_WAIT_MS
-        while ((coreController.isRunning || stopJob?.isActive == true) && System.currentTimeMillis() < deadline) {
+        while ((coreRunning() || stopJob?.isActive == true) && System.currentTimeMillis() < deadline) {
             Thread.sleep(50)
         }
         // Probed here rather than on the main thread inside the start: the first su of this
@@ -886,7 +991,7 @@ object CoreServiceManager {
     }
 
     private fun measureV2rayDelay() {
-        if (coreController.isRunning == false) {
+        if (coreRunning() == false) {
             return
         }
 
@@ -896,14 +1001,14 @@ object CoreServiceManager {
             var errorStr = ""
 
             try {
-                time = coreController.measureDelay(SettingsManager.getDelayTestUrl())
+                time = measureDelay(SettingsManager.getDelayTestUrl())
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to measure delay", e)
                 errorStr = e.message?.substringAfter("\":") ?: "empty message"
             }
             if (time == -1L) {
                 try {
-                    time = coreController.measureDelay(SettingsManager.getDelayTestUrl(true))
+                    time = measureDelay(SettingsManager.getDelayTestUrl(true))
                 } catch (e: Exception) {
                     LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to measure delay", e)
                     errorStr = e.message?.substringAfter("\":") ?: "empty message"
@@ -1060,7 +1165,7 @@ object CoreServiceManager {
             val serviceControl = serviceControl?.get() ?: return
             when (intent?.getIntExtra("key", 0)) {
                 AppConfig.MSG_REGISTER_CLIENT -> {
-                    if (coreController.isRunning) {
+                    if (coreRunning()) {
                         MessageUtil.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_RUNNING, "")
                     } else {
                         MessageUtil.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_NOT_RUNNING, "")

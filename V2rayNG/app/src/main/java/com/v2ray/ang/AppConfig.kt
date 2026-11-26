@@ -144,6 +144,11 @@ object AppConfig {
     const val PREF_LOGLEVEL = "pref_core_loglevel"
     const val PREF_OUTBOUND_DOMAIN_RESOLVE_METHOD = "pref_outbound_domain_resolve_method"
     const val PREF_MODE = "pref_mode"
+
+    /** Which core runs a VPN connection: [CORE_ENGINE_RYNET] (the default) or [CORE_ENGINE_XRAY]. */
+    const val PREF_CORE_ENGINE = "pref_core_engine"
+    const val CORE_ENGINE_RYNET = "rynet"
+    const val CORE_ENGINE_XRAY = "xray"
     const val PREF_ROOT_MODE_ENABLE = "pref_root_mode_enabled"
     const val PREF_ROOT_LAN_SHARING = "pref_root_lan_sharing"
     const val PREF_IS_BOOTED = "pref_is_booted"

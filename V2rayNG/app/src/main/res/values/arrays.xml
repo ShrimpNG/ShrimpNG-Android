@@ -118,6 +118,16 @@
         <item>VPN</item>
         <item>Proxy only</item>
     </string-array>
+
+    <string-array name="core_engine_entries" translatable="false">
+        <item>ryNet</item>
+        <item>Xray</item>
+    </string-array>
+
+    <string-array name="core_engine_value" translatable="false">
+        <item>rynet</item>
+        <item>xray</item>
+    </string-array>
     
     <string-array name="browser_dialer_mode_value" translatable="false">
         <item>Disable</item>

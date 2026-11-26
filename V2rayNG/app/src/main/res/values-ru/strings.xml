@@ -604,7 +604,7 @@
     <string name="settings_hub_group_network">Прокси и сеть</string>
     <string name="settings_hub_group_data">Данные</string>
     <string name="settings_hub_group_about">О приложении</string>
-    <string name="settings_hub_app_settings">Язык, тема, режим, HWID</string>
+    <string name="settings_hub_app_settings">Язык, режим, HWID</string>
     <string name="settings_hub_per_app_proxy">Прокси по приложениям</string>
     <string name="settings_hub_user_assets">Файлы правил (geo-данные)</string>
     <string name="settings_hub_backup_restore">Резервное копирование</string>
@@ -736,6 +736,8 @@
     <string name="summary_pref_fingerprint_auto_fallback">Если сервер задаёт отпечаток и не подключается, один раз перебрать остальные и запомнить рабочий. Каждая попытка — переподключение, поэтому первое подключение может занять дольше.</string>
     <string name="title_pref_tunnel_watchdog">Проверять туннель после сна</string>
     <string name="summary_pref_tunnel_watchdog">После включения экрана или смены сети проверить, что трафик идёт, и если нет — перезапустить ядро, не разрывая VPN.</string>
+    <string name="title_pref_core_engine">Ядро</string>
+    <string name="summary_pref_core_engine">%1$s. Через Xray по-прежнему работают WireGuard и Hysteria 1, режимы «только прокси» и root, а также подключения с брандмауэром, журналом соединений или раздачей по точке доступа. У ryNet нет локального SOCKS/HTTP-порта.</string>
     <string name="shrimp_ping_ms">%1$dмс</string>
     <string name="shrimp_ping_unavailable">н/д</string>
     <string name="shrimp_ping_one_server">Проверить этот сервер</string>

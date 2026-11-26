@@ -370,11 +370,18 @@ private fun PreferenceFragmentCompat.initPreferenceSummaries(root: androidx.pref
             }
 
             is ListPreference -> {
-                pref.summary = pref.entry ?: ""
+                // The core's line also says what still runs on Xray whichever is picked.
+                fun summaryFor(entry: CharSequence?): CharSequence? =
+                    if (pref.key == AppConfig.PREF_CORE_ENGINE) {
+                        getString(R.string.summary_pref_core_engine, entry ?: "")
+                    } else {
+                        entry
+                    }
+                pref.summary = summaryFor(pref.entry ?: "")
                 pref.setOnPreferenceChangeListener { p, newValue ->
                     val lp = p as ListPreference
                     val idx = lp.findIndexOfValue(newValue as? String)
-                    lp.summary = (if (idx >= 0) lp.entries[idx] else newValue) as CharSequence?
+                    lp.summary = summaryFor((if (idx >= 0) lp.entries[idx] else newValue) as CharSequence?)
                     true
                 }
             }

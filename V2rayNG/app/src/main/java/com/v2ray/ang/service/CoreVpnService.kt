@@ -14,13 +14,17 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.StrictMode
+import android.system.OsConstants
+import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.LOOPBACK
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.contracts.Tun2SocksControl
+import com.v2ray.ang.core.CoreEngine
 import com.v2ray.ang.core.CoreServiceManager
+import com.v2ray.ang.core.RynetCore
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.handler.FirewallManager
 import com.v2ray.ang.handler.MmkvManager
@@ -34,6 +38,7 @@ import com.v2ray.ang.util.Utils
 import com.v2ray.ang.util.WifiSsidUtil
 import com.v2ray.ang.util.WireguardRoutes
 import java.lang.ref.SoftReference
+import java.net.InetSocketAddress
 
 @SuppressLint("VpnServicePolicy")
 class CoreVpnService : VpnService(), ServiceControl {
@@ -120,6 +125,8 @@ class CoreVpnService : VpnService(), ServiceControl {
         val previous = lastUnderlyingNetwork
         lastUnderlyingNetwork = network
         if (previous != null && previous != network && isRunning) {
+            // ryNet's pooled connections and resolvers belong to the old network.
+            RynetCore.networkChanged(applicationContext, network)
             CoreServiceManager.checkTunnelHealth("network changed")
         }
     }
@@ -206,6 +213,8 @@ class CoreVpnService : VpnService(), ServiceControl {
                 return START_STICKY
             }
             NotificationManager.showNotification(null)
+            // Before the interface: its addresses and the hev tunnel depend on the core.
+            CoreServiceManager.planEngine()
             setupVpnService()
             startService()
         }
@@ -246,7 +255,47 @@ class CoreVpnService : VpnService(), ServiceControl {
             if (!isRunning) return -1
             if (refresh) refreshInterface()
             val vpnInterface = mInterface ?: return -1
-            return if (SettingsManager.isUsingHevTun()) 0 else vpnInterface.fd
+            return if (usesHevTun()) 0 else vpnInterface.fd
+        }
+    }
+
+    /** ryNet reads the tun itself; Xray only when the hev tunnel is off. */
+    private fun usesRynet() = CoreServiceManager.activeEngine() == CoreEngine.Kind.RYNET
+
+    private fun usesHevTun() = !usesRynet() && SettingsManager.isUsingHevTun()
+
+    // Called by name from the ryNet core (librynet.so); see dev.yzewe.rynet.core.Native.
+
+    /** The core's thread ended on its own: its tun loop failed. */
+    @Keep
+    fun onCoreExit(tid: Int, why: String) {
+        CoreServiceManager.onRynetExited(why)
+    }
+
+    /** Requests through the server keep failing. */
+    @Keep
+    fun onServerFailing() {
+        LogUtil.w(AppConfig.TAG, "ryNet: the server is failing")
+        CoreServiceManager.checkTunnelHealth("server failing")
+    }
+
+    @Keep
+    fun onKeepAlive(on: Boolean) {
+    }
+
+    /** The package a connection comes from, for `process` routing rules. */
+    @Keep
+    fun ownerPackage(tcp: Boolean, src: String, srcPort: Int, dst: String, dstPort: Int): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        return try {
+            val uid = connectivity.getConnectionOwnerUid(
+                if (tcp) OsConstants.IPPROTO_TCP else OsConstants.IPPROTO_UDP,
+                InetSocketAddress(src, srcPort),
+                InetSocketAddress(dst, dstPort),
+            )
+            if (uid < 0) null else packageManager.getPackagesForUid(uid)?.firstOrNull()
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -397,10 +446,12 @@ class CoreVpnService : VpnService(), ServiceControl {
     private fun configureNetworkSettings(builder: Builder) {
         val vpnConfig = SettingsManager.getCurrentVpnInterfaceAddressConfig()
         val bypassLan = SettingsManager.routingRulesetsBypassLan()
+        // ryNet's TCP/IP stack is built for its own pair of addresses.
+        val rynet = usesRynet()
 
         // Configure IPv4 settings
         builder.setMtu(SettingsManager.getVpnMtu())
-        builder.addAddress(vpnConfig.ipv4Client, 30)
+        builder.addAddress(if (rynet) RynetCore.TUN_V4 else vpnConfig.ipv4Client, 30)
 
         // Configure routing rules
         if (bypassLan) {
@@ -415,7 +466,7 @@ class CoreVpnService : VpnService(), ServiceControl {
 
         // Configure IPv6 if enabled
         if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED) == true) {
-            builder.addAddress(vpnConfig.ipv6Client, 126)
+            builder.addAddress(if (rynet) RynetCore.TUN_V6 else vpnConfig.ipv6Client, 126)
             if (bypassLan) {
                 builder.addRoute("2000::", 3) // Currently only 1/8 of total IPv6 is in use
                 builder.addRoute("fc00::", 18) // Xray-core default FakeIPv6 Pool
@@ -454,7 +505,8 @@ class CoreVpnService : VpnService(), ServiceControl {
         // Android Q (API 29) and above: Configure metering and HTTP proxy
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
-            if (MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY)) {
+            // ryNet keeps no local HTTP port to point the system proxy at.
+            if (MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY) && !usesRynet()) {
                 builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOOPBACK, SettingsManager.getHttpPort()))
             }
         }
@@ -526,7 +578,7 @@ class CoreVpnService : VpnService(), ServiceControl {
      */
     private fun runTun2socks() {
         val vpnInterface = mInterface
-        if (SettingsManager.isUsingHevTun() && vpnInterface != null) {
+        if (usesHevTun() && vpnInterface != null) {
             tun2SocksService = TProxyService(
                 context = applicationContext,
                 vpnInterface = vpnInterface,

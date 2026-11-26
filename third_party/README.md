@@ -56,3 +56,41 @@ for abi in arm64-v8a armeabi-v7a x86 x86_64; do
   cp -f "/tmp/libv2ray_jni/jni/$abi/libgojni.so" "../V2rayNG/app/libs/$abi/"
 done
 ```
+
+## rynet (the default VPN-mode core)
+
+`librynet.so` in `V2rayNG/app/libs/<abi>/` is built from `third_party/rynet/core`: upstream
+[yzewe/ryNet](https://github.com/yzewe/ryNet) at commit
+`e1f270392839eb3222cac6dcf03587f2442531f1` (2026-11-25), plain files (no `.git`), unmodified —
+`core/`, `LICENSE` (GPL-3.0-or-later) and `README.md` only; the Android app and the Qt desktop
+client of the upstream repository are not used:
+
+```bash
+git clone https://github.com/yzewe/ryNet && cd ryNet && git checkout e1f270392839eb3222cac6dcf03587f2442531f1
+git archive HEAD core LICENSE README.md | tar -x -C ../third_party/rynet
+```
+
+`core/vendor/` is upstream's own patched copies of four crates (`rustls` — Go-style QUIC
+ClientHello layout, `h2`, `quinn-proto`, `tokio`); the two `Cargo.toml.orig` in it are committed
+with `git add -f`, since `*.orig` is ignored repo-wide.
+
+The JNI symbols are `Java_dev_yzewe_rynet_core_Native_*`, so the Kotlin side lives at
+`dev.yzewe.rynet.core.Native` (`V2rayNG/app/src/main/java/dev/yzewe/rynet/core/Native.kt`), and the
+VPN service passed to `Native.start` has the methods the core calls back by name
+(`protect`, `onCoreExit`, `onServerFailing`, `onKeepAlive`, `ownerPackage` — `CoreVpnService`).
+
+Build (Fedora; Rust stable with the `aarch64-linux-android`, `armv7-linux-androideabi` and
+`x86_64-linux-android` targets, NDK 29.0.14206865). There is no 32-bit x86 build; the app falls
+back to Xray where the library is missing. Upstream's script deletes every `.so` in the directory
+it writes to, so it must not be pointed at `V2rayNG/app/libs` directly:
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/29.0.14206865"
+OUT=$(mktemp -d)
+bash third_party/rynet/core/build-android.sh "$OUT" arm64-v8a,armeabi-v7a,x86_64
+for abi in arm64-v8a armeabi-v7a x86_64; do cp -f "$OUT/$abi/librynet.so" "V2rayNG/app/libs/$abi/"; done
+```
+
+With a nightly toolchain that has `rust-src` the script builds `std` itself (`-Zbuild-std`,
+immediate-abort panics) for a smaller library; the committed one is the stable build.

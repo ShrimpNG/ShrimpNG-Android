@@ -47,6 +47,8 @@ hev-socks5-tunnel-bin
 # find_process_*.go and app/router/condition.go that nothing upstream has.
 !/third_party/xray-core/
 /third_party/xray-core/.git/
+# ryNet is vendored as released upstream; cargo builds inside it.
+/third_party/rynet/core/target/
 
 # The AAR is built from AndroidLibXrayLite; only the copy the app links against is kept, so the
 # 56 MB artefact isn't stored twice. Same for the geo files, which the app downloads at runtime.

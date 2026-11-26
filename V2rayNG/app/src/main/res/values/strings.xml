@@ -603,7 +603,7 @@
     <string name="settings_hub_group_network">Proxy &amp; network</string>
     <string name="settings_hub_group_data">Data</string>
     <string name="settings_hub_group_about">About the app</string>
-    <string name="settings_hub_app_settings">Language, theme, mode, HWID</string>
+    <string name="settings_hub_app_settings">Language, mode, HWID</string>
     <string name="settings_hub_per_app_proxy">Per-app proxy</string>
     <string name="settings_hub_user_assets">Rule files (geo data)</string>
     <string name="settings_hub_backup_restore">Backup &amp; restore</string>
@@ -735,6 +735,8 @@
     <string name="summary_pref_fingerprint_auto_fallback">If a server pins a fingerprint and does not connect, try the other ones once and keep whichever works. Each attempt reconnects, so the first connection can take longer.</string>
     <string name="title_pref_tunnel_watchdog">Check the tunnel after sleep</string>
     <string name="summary_pref_tunnel_watchdog">When the screen turns on or the network changes, verify that traffic still flows and, if it does not, restart the core without dropping the VPN.</string>
+    <string name="title_pref_core_engine">Core</string>
+    <string name="summary_pref_core_engine">%1$s. Xray still runs WireGuard and Hysteria 1, the proxy-only and root modes, and connections with the firewall, the connection log or hotspot sharing on. ryNet keeps no local SOCKS/HTTP port.</string>
     <string name="shrimp_ping_ms">%1$dms</string>
     <string name="shrimp_ping_unavailable">n/a</string>
     <string name="shrimp_ping_one_server">Ping this server</string>
