@@ -70,6 +70,7 @@
     <color name="md_theme_outlineVariant">#FF284D58</color>
     <!-- Starting-window colour, dark. -->
     <color name="splash_background">@color/md_theme_surface</color>
+    <color name="splash_background_amoled">@color/splash_background_black</color>
     <color name="colorPing">#FF81C995</color>
     <color name="colorPingFair">#FFF3C04A</color>
     <color name="colorPingSlow">#FFFFA36B</color>

@@ -84,6 +84,30 @@
         <item name="android:windowIsTranslucent">true</item>
     </style>
 
+    <!-- The launch splash when the app's own light/dark choice or AMOLED black differs from what
+         the system would draw (MainActivity.matchSplashToAppTheme, API 33+). The system draws
+         the splash by its own night mode, so each of these pins the colour and the bar icons. -->
+    <style name="Splash.ShrimpNG.Light" parent="AppThemeDayNight.NoActionBar">
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/splash_background_light</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+    </style>
+
+    <style name="Splash.ShrimpNG.Dark" parent="AppThemeDayNight.NoActionBar">
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/splash_background_dark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+    </style>
+
+    <style name="Splash.ShrimpNG.Black" parent="Splash.ShrimpNG.Dark">
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/splash_background_black</item>
+    </style>
+
+    <!-- Follows the system's mode, but black instead of the dark surface at night. -->
+    <style name="Splash.ShrimpNG.Amoled" parent="AppThemeDayNight.NoActionBar">
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/splash_background_amoled</item>
+    </style>
+
     <style name="BrandedSwitch" parent="AppThemeDayNight">
         <item name="colorPrimary">@color/color_fab_active</item>
     </style>

@@ -2,4 +2,7 @@
 <resources>
     <!-- The system's own palette, which is what the app is about to draw in once dynamic colours apply. -->
     <color name="splash_background">@android:color/system_neutral1_10</color>
+    <!-- The same two, each pinned to one mode (see values/colors.xml). -->
+    <color name="splash_background_light">@android:color/system_neutral1_10</color>
+    <color name="splash_background_dark">@android:color/system_neutral1_900</color>
 </resources>

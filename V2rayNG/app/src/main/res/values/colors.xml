@@ -94,4 +94,11 @@
     <color name="md_theme_outlineVariant">#FF84BACC</color>
     <!-- Starting-window colour. Static below API 31; the system palette above (see values-v31). -->
     <color name="splash_background">@color/md_theme_surface</color>
+    <!-- The splash in one fixed mode, for when the app's own light/dark choice differs from the
+         system's (MainActivity.matchSplashToAppTheme, API 33+); the system palette above v31.
+         "amoled" follows the system: the light surface by day, black at night. -->
+    <color name="splash_background_light">#FFF1FBFF</color>
+    <color name="splash_background_dark">#FF001116</color>
+    <color name="splash_background_black">#FF000000</color>
+    <color name="splash_background_amoled">@color/splash_background_light</color>
 </resources>

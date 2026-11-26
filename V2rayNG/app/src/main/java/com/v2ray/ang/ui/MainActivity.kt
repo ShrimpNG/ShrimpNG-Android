@@ -37,6 +37,7 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SubscriptionUpdater
+import com.v2ray.ang.handler.ThemeManager
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.UpdateNotesFormatter
@@ -77,6 +78,7 @@ class MainActivity : HelperBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) playSplashExit()
+        matchSplashToAppTheme()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // Below Android 15 the system still paints the theme's status bar colour over the top;
         // Главное has no toolbar to match it, so let the screen's background show instead.
@@ -145,6 +147,25 @@ class MainActivity : HelperBaseActivity() {
                 .withEndAction { splash.remove() }
                 .start()
         }
+    }
+
+    /**
+     * The system draws the launch splash before the app runs, in the system's light or dark,
+     * so with the app set to dark on a light system every launch flashed white, and AMOLED
+     * black opened on grey. Android 13+ lets the app name the splash theme for the next
+     * launches; it is restated on each start, so a change of setting is picked up by the
+     * launch after it. Below 13 the splash keeps following the system.
+     */
+    private fun matchSplashToAppTheme() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val amoled = ThemeManager.isAmoled()
+        val theme = when (MmkvManager.decodeSettingsString(AppConfig.PREF_UI_MODE_NIGHT, "0")) {
+            "1" -> R.style.Splash_ShrimpNG_Light
+            "2" -> if (amoled) R.style.Splash_ShrimpNG_Black else R.style.Splash_ShrimpNG_Dark
+            else -> if (amoled) R.style.Splash_ShrimpNG_Amoled else android.content.res.Resources.ID_NULL
+        }
+        runCatching { splashScreen.setSplashScreenTheme(theme) }
+            .onFailure { LogUtil.w(AppConfig.TAG, "Failed to set the splash theme", it) }
     }
 
     /** Once, on the first start after an update installed from the Updates screen or in the background. */
