@@ -739,7 +739,7 @@
     <string name="title_pref_tunnel_watchdog">Проверять туннель после сна</string>
     <string name="summary_pref_tunnel_watchdog">После включения экрана или смены сети проверить, что трафик идёт, и если нет — перезапустить ядро, не разрывая VPN.</string>
     <string name="title_pref_core_engine">Ядро</string>
-    <string name="summary_pref_core_engine">%1$s. Через Xray по-прежнему работают WireGuard и Hysteria 1, а также режимы «только прокси» и root. У ryNet нет локального SOCKS/HTTP-порта.</string>
+    <string name="summary_pref_core_engine">%1$s. Через Xray по-прежнему работают WireGuard и Hysteria 1, а также режим root, когда его брандмауэру нужно различать приложения (правила доменов для приложений, журнал соединений). В режиме VPN у ryNet нет локального SOCKS/HTTP-порта.</string>
     <string name="shrimp_ping_ms">%1$dмс</string>
     <string name="shrimp_ping_unavailable">н/д</string>
     <string name="shrimp_ping_one_server">Проверить этот сервер</string>

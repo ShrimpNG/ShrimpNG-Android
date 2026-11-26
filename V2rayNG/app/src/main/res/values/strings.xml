@@ -738,7 +738,7 @@
     <string name="title_pref_tunnel_watchdog">Check the tunnel after sleep</string>
     <string name="summary_pref_tunnel_watchdog">When the screen turns on or the network changes, verify that traffic still flows and, if it does not, restart the core without dropping the VPN.</string>
     <string name="title_pref_core_engine">Core</string>
-    <string name="summary_pref_core_engine">%1$s. Xray still runs WireGuard and Hysteria 1, and the proxy-only and root modes. ryNet keeps no local SOCKS/HTTP port.</string>
+    <string name="summary_pref_core_engine">%1$s. Xray still runs WireGuard and Hysteria 1, and root mode while its firewall has to tell apps apart (per-app domain rules, the connection log). In VPN mode ryNet keeps no local SOCKS/HTTP port.</string>
     <string name="shrimp_ping_ms">%1$dms</string>
     <string name="shrimp_ping_unavailable">n/a</string>
     <string name="shrimp_ping_one_server">Ping this server</string>

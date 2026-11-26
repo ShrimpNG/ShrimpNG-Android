@@ -430,6 +430,9 @@ object CoreServiceManager {
 
         currentConfig = config
         currentGuid = guid
+        // The VPN service plans before it builds its interface (planEngine); root and proxy-only
+        // modes build theirs, if any, once the core is chosen.
+        if (service !is VpnService) engine = CoreEngine.plan(guid, config)
         var tunFd = vpnInterface?.fd ?: 0
         val dialerAddr = browserDialerAddressFor(config)
         if (SettingsManager.isUsingHevTun()) {
@@ -497,18 +500,39 @@ object CoreServiceManager {
         vpnInterface: ParcelFileDescriptor?,
     ): Boolean {
         if (engine != CoreEngine.Kind.RYNET) return false
-        if (service !is VpnService || vpnInterface == null) {
+        // Outside VPN mode nothing was built for ryNet yet: a fallback is a plain Xray start.
+        val vpn = service is VpnService
+        CoreEngine.configReason()?.let {
+            LogUtil.w(AppConfig.TAG, "Core: Xray for '${currentConfig?.remarks}': $it")
+            if (!vpn) engine = CoreEngine.Kind.XRAY
+            return false
+        }
+        val tunFd = rynetTunFor(service, vpnInterface?.fd)
+        if (tunFd == null) {
+            LogUtil.w(AppConfig.TAG, "Core: no tun for ryNet, using Xray")
             engine = CoreEngine.Kind.XRAY
             return false
         }
         val reason = RynetCore.unsupportedReason(content) ?: try {
-            RynetCore.start(service, content, vpnInterface.fd)
+            RynetCore.start(service, content, tunFd)
             return true
         } catch (e: Exception) {
             e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
         }
         CoreEngine.reject(guid, reason)
+        if (!vpn) engine = CoreEngine.Kind.XRAY
         return false
+    }
+
+    /**
+     * What ryNet runs on under [service]: the VPN's interface ([vpnTunFd]), root mode's own tun,
+     * [RynetCore.NO_TUN] for proxy-only mode's local proxy; null when there is none to be had.
+     */
+    private fun rynetTunFor(service: Service, vpnTunFd: Int?): Int? = when (service) {
+        is VpnService -> vpnTunFd?.takeIf { it > 0 }
+        is CoreRootService -> service.rynetTunFd().takeIf { it > 0 }
+        is CoreProxyOnlyService -> RynetCore.NO_TUN
+        else -> null
     }
 
     /** Replace whatever browser dialer is running with the one [config] asks for. Main thread: WebView. */
@@ -850,10 +874,16 @@ object CoreServiceManager {
         if (generation != stopGeneration) return
 
         // The core can change with the server or the settings, and the interface goes with it.
-        var next = if (service is VpnService) CoreEngine.plan(guid, config) else CoreEngine.Kind.XRAY
+        var next = CoreEngine.plan(guid, config)
         if (next == CoreEngine.Kind.RYNET) {
             RynetCore.unsupportedReason(result.content)?.let {
                 CoreEngine.reject(guid, it)
+                next = CoreEngine.Kind.XRAY
+            }
+        }
+        if (next == CoreEngine.Kind.RYNET) {
+            CoreEngine.configReason()?.let {
+                LogUtil.w(AppConfig.TAG, "Core: Xray for '${config.remarks}': $it")
                 next = CoreEngine.Kind.XRAY
             }
         }
@@ -949,8 +979,9 @@ object CoreServiceManager {
             CoreNativeManager.reconcileBrowserDialer(dialerAddr)
             return try {
                 if (engine == CoreEngine.Kind.RYNET) {
-                    val vpn = serviceControl?.get()?.getService() as? VpnService ?: return "no VPN service"
-                    RynetCore.start(vpn, content, tunFd)
+                    val service = serviceControl?.get()?.getService() ?: return "no service"
+                    val fd = rynetTunFor(service, tunFd) ?: return "no tun for ryNet"
+                    RynetCore.start(service, content, fd)
                     null
                 } else {
                     coreController.startLoop(content, tunFd)

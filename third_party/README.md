@@ -57,12 +57,12 @@ for abi in arm64-v8a armeabi-v7a x86 x86_64; do
 done
 ```
 
-## rynet (the default VPN-mode core)
+## rynet (the default core)
 
 `librynet.so` in `V2rayNG/app/libs/<abi>/` is built from `third_party/rynet/core`: upstream
 [yzewe/ryNet](https://github.com/yzewe/ryNet) at commit
-`e1f270392839eb3222cac6dcf03587f2442531f1` (2026-11-25), plain files (no `.git`) plus one ShrimpNG
-patch (below) — `core/`, `LICENSE` (GPL-3.0-or-later) and `README.md` only; the Android app and the
+`e1f270392839eb3222cac6dcf03587f2442531f1` (2026-11-25), plain files (no `.git`) plus two ShrimpNG
+patches (below) — `core/`, `LICENSE` (GPL-3.0-or-later) and `README.md` only; the Android app and the
 Qt desktop client of the upstream repository are not used:
 
 ```bash
@@ -70,7 +70,7 @@ git clone https://github.com/yzewe/ryNet && cd ryNet && git checkout e1f27039283
 git archive HEAD core LICENSE README.md | tar -x -C ../third_party/rynet
 ```
 
-ShrimpNG patch: the owner callback (`rv_core::engine::Owner`) takes a fourth argument, the host the
+ShrimpNG patch 1: the owner callback (`rv_core::engine::Owner`) takes a fourth argument, the host the
 connection is routed by (its fake-DNS name or the sniffed SNI/Host, `None` when there is none), so
 the connection journal can store hostnames on ryNet as it does on Xray. It is passed in
 `Engine::process`/`process_when` (`rv-core/src/engine.rs`; for UDP the fake-DNS name), handed to
@@ -79,14 +79,30 @@ Java by `make_owner` in `rv-android/src/lib.rs` as a nullable `String` — the m
 ignored by the desktop owners (`rv-desktop/src/owner*.rs`). The tests creating an `Owner` carry the
 extra argument.
 
+ShrimpNG patch 2: proxy-only mode. Started without a tun (`fd < 0`), upstream rv-android serves
+`rv-desktop/src/proxy.rs`: SOCKS5 CONNECT and HTTP on one 127.0.0.1 port, no login, no UDP. Ours
+serves `rv-android/src/local_proxy.rs` instead (a new file; the HTTP side and stream helpers follow
+proxy.rs): SOCKS5 username/password (RFC 1929) and HTTP Basic when a login is set, SOCKS5 UDP
+ASSOCIATE (one core session per destination through `Engine::udp_from`, for as long as the control
+connection lives), and the listening address. `start()` in `rv-android/src/lib.rs` reads them from
+the start options `proxyListen`, `proxyPort`, `proxyUser`, `proxyPass`, `proxyUdp`; `serve_proxy`
+and the `#[path]` include of proxy.rs are gone from it. proxy.rs itself is untouched.
+
 `core/vendor/` is upstream's own patched copies of four crates (`rustls` — Go-style QUIC
 ClientHello layout, `h2`, `quinn-proto`, `tokio`); the two `Cargo.toml.orig` in it are committed
 with `git add -f`, since `*.orig` is ignored repo-wide.
 
 The JNI symbols are `Java_dev_yzewe_rynet_core_Native_*`, so the Kotlin side lives at
 `dev.yzewe.rynet.core.Native` (`V2rayNG/app/src/main/java/dev/yzewe/rynet/core/Native.kt`), and the
-VPN service passed to `Native.start` has the methods the core calls back by name
-(`protect`, `onCoreExit`, `onServerFailing`, `onKeepAlive`, `ownerPackage` — `CoreVpnService`).
+service passed to `Native.start` has the methods the core calls back by name
+(`protect`, `onCoreExit`, `onServerFailing`, `onKeepAlive`, `ownerPackage` — `CoreVpnService`, and
+`RynetHostService` for the root and proxy-only services).
+
+Root mode on ryNet reads a tun of its own, which the app may not open itself: `libshrimptun.so`
+(`shrimptun/shrimptun.c`, ours, an executable named like a library so that it is installed with the
+app's native libraries) is run as root, creates the interface and passes its descriptor to the app
+over an abstract unix socket (`root/RootTun.kt`). Build it with `NDK_HOME=... ./compile-shrimptun.sh`
+(arm64-v8a, armeabi-v7a, x86_64, into `V2rayNG/app/libs/<abi>/`).
 
 Build (Fedora; Rust stable with the `aarch64-linux-android`, `armv7-linux-androideabi` and
 `x86_64-linux-android` targets, NDK 29.0.14206865). There is no 32-bit x86 build; the app falls

@@ -1,6 +1,7 @@
 mod journal;
-#[path = "../../rv-desktop/src/proxy.rs"]
-mod proxy;
+// ShrimpNG patch: proxy-only mode runs our local proxy (login, UDP, listening address) instead of
+// rv-desktop's proxy.rs.
+mod local_proxy;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -157,7 +158,7 @@ fn start(
         },
     };
     let tcp_stack = cfg.stack;
-    let proxy_port = opts_json.get("proxyPort").and_then(|v| v.as_u64()).and_then(|p| u16::try_from(p).ok()).unwrap_or(10808);
+    let proxy = local_proxy::Settings::from_options(&opts_json);
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<i32, String>>();
     let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let exit_watch =
@@ -253,10 +254,11 @@ fn start(
             let proxied = eh.clone();
             let handler: Rc<dyn Handler> = eh;
             let r = if fd < 0 {
+                let at = SocketAddr::new(proxy.listen, proxy.port);
                 let ready = move |r: std::io::Result<()>| {
-                    let _ = ready_tx.send(r.map(|_| tid).map_err(|e| format!("proxy 127.0.0.1:{proxy_port}: {e}")));
+                    let _ = ready_tx.send(r.map(|_| tid).map_err(|e| format!("proxy {at}: {e}")));
                 };
-                local.block_on(&rt, serve_proxy(proxied, proxy_port, stop_rx, ready))
+                local.block_on(&rt, local_proxy::serve(proxied, proxy, stop_rx, ready))
             } else {
                 let ready = move |r: std::io::Result<()>| {
                     let _ = ready_tx.send(r.map(|_| tid).map_err(|e| format!("tun: {e}")));
@@ -296,42 +298,6 @@ fn start(
         reconf: reconf_tx,
         resolve: resolve_tx,
     }))
-}
-
-async fn serve_proxy(
-    h: Rc<EngineHandler>,
-    port: u16,
-    mut stop: oneshot::Receiver<()>,
-    ready: impl FnOnce(std::io::Result<()>),
-) -> std::io::Result<()> {
-    let listener = match tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
-        Ok(l) => {
-            ready(Ok(()));
-            l
-        }
-        Err(e) => {
-            let kind = e.kind();
-            ready(Err(std::io::Error::new(kind, e.to_string())));
-            return Err(e);
-        }
-    };
-    tracing::info!(target: "rv::core", "proxy listening on 127.0.0.1:{port}");
-    let mut conns = tokio::task::JoinSet::new();
-    loop {
-        tokio::select! {
-            _ = &mut stop => return Ok(()),
-            a = listener.accept() => {
-                let Ok((s, src)) = a else { continue };
-                let engine = h.current();
-                conns.spawn_local(async move {
-                    if let Err(e) = proxy::handle(&engine, s, src).await {
-                        tracing::debug!(target: "rv::core", "proxy conn: {e}");
-                    }
-                });
-            }
-            Some(_) = conns.join_next(), if !conns.is_empty() => {}
-        }
-    }
 }
 
 fn make_protect(env: &mut JNIEnv, service: &JObject) -> Result<rv_net::Protect, String> {

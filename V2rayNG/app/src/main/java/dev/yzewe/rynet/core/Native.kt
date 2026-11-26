@@ -1,6 +1,6 @@
 package dev.yzewe.rynet.core
 
-import android.net.VpnService
+import android.app.Service
 
 /**
  * JNI entry points of the ryNet core (librynet.so, built from third_party/rynet).
@@ -10,9 +10,11 @@ import android.net.VpnService
  * calls is declared; the signatures follow ryNet's own Native.kt (GPL-3.0-or-later,
  * github.com/yzewe/ryNet).
  *
- * The VpnService handed to [start] is called back by name: `protect(I)Z` (VpnService itself),
- * and, if present, `onServerFailing()V`, `onKeepAlive(Z)V`, `onCoreExit(ILjava/lang/String;)V`
- * and `ownerPackage(ZLjava/lang/String;ILjava/lang/String;I)Ljava/lang/String;`.
+ * The service handed to [start] is called back by name: `protect(I)Z` (VpnService itself, or
+ * com.v2ray.ang.service.RynetHostService), and, if present, `onServerFailing()V`,
+ * `onKeepAlive(Z)V`, `onCoreExit(ILjava/lang/String;)V` and
+ * `ownerPackage(ZLjava/lang/String;ILjava/lang/String;ILjava/lang/String;)Ljava/lang/String;`
+ * (the last argument, the connection's host, comes from ShrimpNG's patch of the core).
  */
 object Native {
     init {
@@ -24,13 +26,14 @@ object Native {
 
     /**
      * Starts the core on [tunFd], which it takes over and closes on [stop]. A negative fd runs it
-     * as a local SOCKS5/HTTP proxy instead (options `proxyPort`). [config] is an Xray JSON (or a
-     * whole subscription) and [profile] the `remarks` of the entry to run.
+     * as a local SOCKS5/HTTP proxy instead (options `proxyListen`, `proxyPort`, `proxyUser`,
+     * `proxyPass`, `proxyUdp`; ShrimpNG's patch). [config] is an Xray JSON (or a whole
+     * subscription) and [profile] the `remarks` of the entry to run.
      *
      * @return a handle for [stop]; throws IllegalStateException with the reason on failure.
      */
     external fun start(
-        service: VpnService,
+        service: Service,
         tunFd: Int,
         config: String,
         profile: String,
@@ -59,7 +62,7 @@ object Native {
      * object of remarks to milliseconds, or to an error string.
      */
     external fun ping(
-        service: VpnService?,
+        service: Service?,
         config: String,
         remarks: String,
         mode: Int,

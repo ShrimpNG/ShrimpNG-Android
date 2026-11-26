@@ -357,6 +357,10 @@ object AppConfig {
     // hev-socks5-tunnel run as a standalone root binary (reuses the same project already
     // bundled for the VPN hev path; distinct filename from the JNI lib to avoid collision).
     const val ROOT_TUN2SOCKS_BIN = "libhevsockstun.so"
+    // Root mode on the ryNet core: the tun the core reads itself, created by a root helper that
+    // hands its descriptor to the app (root/RootTun.kt, shrimptun/shrimptun.c).
+    const val ROOT_RYNET_TUN_NAME = "shrimptun0"
+    const val ROOT_TUN_HELPER_BIN = "libshrimptun.so"
     const val ROOT_FWD_CHAIN = "V2RAY_NG_FWD"   // FORWARD chain for LAN/tethering sharing
     const val ROOT_DNS_CHAIN = "V2RAY_NG_DNS"   // nat chain for tethered-client DNS DNAT
     const val ROOT_V6_CHAIN = "V2RAY_NG6"       // ip6tables filter/OUTPUT chain: blackhole native IPv6 when it isn't tunneled

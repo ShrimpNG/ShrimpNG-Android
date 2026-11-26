@@ -1,9 +1,9 @@
 package com.v2ray.ang.core
 
+import android.app.Service
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import com.google.gson.JsonArray
 import com.google.gson.JsonPrimitive
@@ -25,17 +25,23 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The ryNet core (github.com/yzewe/ryNet, vendored in third_party/rynet): a VPN-mode core that
- * reads the tun itself, with its own TCP/IP stack and DNS. It is started on the same Xray JSON
- * the Xray core would get — outbounds, routing and DNS — and ignores the inbounds.
+ * The ryNet core (github.com/yzewe/ryNet, vendored in third_party/rynet): it reads a tun itself,
+ * with its own TCP/IP stack and DNS — the VpnService's in VPN mode, its own root-made one in root
+ * mode (root/RootTun.kt) — or, in proxy-only mode, serves a local SOCKS5/HTTP proxy with the
+ * login, UDP and listening address of the settings (ShrimpNG's patch, rv-android local_proxy.rs).
+ * It is started on the same Xray JSON the Xray core would get — outbounds, routing and DNS — and
+ * ignores the inbounds. In VPN mode it keeps no local port.
  *
- * What it does not have, and why [CoreEngine] keeps Xray for those cases: a local SOCKS/HTTP
- * port (its proxy mode has neither UDP nor a login), WireGuard and Hysteria 1.
+ * What it does not have, and why [CoreEngine] keeps Xray for those cases: WireGuard, Hysteria 1,
+ * and the per-app inbound ports the root-mode firewall tells apps apart by.
  */
 object RynetCore {
     /** The tun addresses the core's stack is built for (rv-android `TUN_V4`, and its v6 pair). */
     const val TUN_V4 = "172.19.0.1"
     const val TUN_V6 = "fdfe:dcba:9876::1"
+
+    /** The tun fd that starts the core as a local proxy (proxy-only mode) instead. */
+    const val NO_TUN = -1
 
     /** The name the config is started under: the core picks its profile by `remarks`. */
     private const val PROFILE = "ShrimpNG"
@@ -68,7 +74,7 @@ object RynetCore {
     @Volatile
     private var running: Started? = null
 
-    private class Started(val service: VpnService, val config: String, val options: String)
+    private class Started(val service: Service, val config: String, val options: String)
 
     private var rootsSet = false
     private var stats: MappedByteBuffer? = null
@@ -93,26 +99,30 @@ object RynetCore {
 
     /**
      * Start on [tunFd], of which the core gets its own copy to own and close; the caller keeps
-     * [tunFd]. Throws with the core's reason when it does not come up.
+     * [tunFd]. [NO_TUN] starts the local proxy of proxy-only mode instead. Throws with the core's
+     * reason when it does not come up.
+     *
+     * @param service called back by name (see [Native]): a VpnService, or a RynetHostService
      */
     @Synchronized
-    fun start(service: VpnService, content: String, tunFd: Int) {
+    fun start(service: Service, content: String, tunFd: Int) {
         check(handle == 0L) { "ryNet is already running" }
         ensureRoots()
         val config = prepare(content, service)
         RynetGeo.prepare(service, config)
-        val options = options(service)
-        val fd = ParcelFileDescriptor.fromFd(tunFd).detachFd()
+        val proxy = tunFd == NO_TUN
+        val options = options(service, proxy)
+        val fd = if (proxy) NO_TUN else ParcelFileDescriptor.fromFd(tunFd).detachFd()
         val h = try {
             Native.start(service, fd, config, PROFILE, "", SettingsManager.getVpnMtu(), RynetGeo.dir(service).path, options)
         } catch (t: Throwable) {
             // Not taken over when the core fails before its tun loop (the case ryNet's own app
             // handles the same way).
-            runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
+            if (!proxy) runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
             throw IllegalStateException(t.message?.takeUnless { it.isBlank() } ?: t.javaClass.simpleName, t)
         }
         if (h == 0L) {
-            runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
+            if (!proxy) runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
             error("ryNet did not start")
         }
         handle = h
@@ -244,7 +254,7 @@ object RynetCore {
         return JsonUtil.toJson(json)
     }
 
-    private fun options(service: VpnService): String = JSONObject().apply {
+    private fun options(service: Context, proxy: Boolean): String = JSONObject().apply {
         // The config's own routing (ShrimpNG has already built it from the user's rules).
         put("routingMode", "subscription")
         put("serverDns", "auto")
@@ -257,6 +267,14 @@ object RynetCore {
             MmkvManager.decodeSettingsBool(AppConfig.PREF_LOCAL_DNS_ENABLED, false) &&
                 MmkvManager.decodeSettingsBool(AppConfig.PREF_FAKE_DNS_ENABLED, false)
         )
+        if (proxy) {
+            // What Xray's SOCKS inbound gets from the same settings (CoreConfigManager.configureInbounds).
+            put("proxyPort", SettingsManager.getSocksPort())
+            put("proxyListen", if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PROXY_SHARING)) "0.0.0.0" else AppConfig.LOOPBACK)
+            put("proxyUser", SettingsManager.getSocksUsername().orEmpty())
+            put("proxyPass", SettingsManager.getSocksPassword().orEmpty())
+            put("proxyUdp", MmkvManager.decodeSettingsBool(AppConfig.PREF_SOCKS_ENABLE_UDP, true))
+        }
     }.toString()
 
     /** The physical network's resolvers: this process is outside its own VPN, so that is the active one. */

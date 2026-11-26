@@ -13,7 +13,8 @@ import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.MyContextWrapper
 import java.lang.ref.SoftReference
 
-class CoreProxyOnlyService : Service(), ServiceControl {
+/** Proxy-only mode: the core serves a local SOCKS/HTTP proxy and nothing else. */
+class CoreProxyOnlyService : RynetHostService(), ServiceControl {
     /** The running core belongs to this instance and has not been stopped yet. */
     @Volatile
     private var active = false

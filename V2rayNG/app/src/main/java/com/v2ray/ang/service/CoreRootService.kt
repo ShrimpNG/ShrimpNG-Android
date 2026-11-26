@@ -9,14 +9,17 @@ import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.contracts.ServiceControl
+import com.v2ray.ang.core.CoreEngine
 import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.handler.FirewallManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.root.RootFirewall
 import com.v2ray.ang.root.RootProxyManager
+import com.v2ray.ang.root.RootTun
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.MyContextWrapper
 import com.v2ray.ang.util.NetworkMeteredUtil
@@ -36,8 +39,12 @@ import java.lang.ref.SoftReference
  * The in-process core is started first (so its listener is up and the foreground
  * notification is posted promptly), then the root routing rules are installed off the
  * main thread. On teardown the rules are removed before the core stops.
+ *
+ * On ryNet there is no listener: the core reads a tun of its own, which a root helper makes
+ * ([RootTun]) when the core is about to start on it, and which this service keeps open across
+ * reloads on the same core. The rules then point at that tun instead of hev's.
  */
-class CoreRootService : Service(), ServiceControl {
+class CoreRootService : RynetHostService(), ServiceControl {
 
     private var setupJob: Job? = null
 
@@ -48,6 +55,28 @@ class CoreRootService : Service(), ServiceControl {
     /** Guards [active] and [setupJob]: the start and stop run on the main thread, a reload on its own. */
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** ryNet's tun while the core runs on it; the core holds a copy of its own. */
+    private var rynetTun: ParcelFileDescriptor? = null
+
+    private fun usesRynet() = CoreServiceManager.activeEngine() == CoreEngine.Kind.RYNET
+
+    /** The fd of ryNet's tun, made on first use; -1 when the helper could not make one. */
+    fun rynetTunFd(): Int = synchronized(lock) {
+        rynetTun?.let { return it.fd }
+        val tun = RootTun.open(this) ?: return -1
+        rynetTun = tun
+        tun.fd
+    }
+
+    /**
+     * Let go of ryNet's tun: once the core has let go of its copy too, the interface and its
+     * routes are gone. Done when the core is no longer ryNet, so hev's tunnel is the only one.
+     */
+    private fun closeRynetTun() = synchronized(lock) {
+        rynetTun?.let { runCatching { it.close() } }
+        rynetTun = null
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -77,6 +106,7 @@ class CoreRootService : Service(), ServiceControl {
                 RootProxyManager.stop(this)
                 RootFirewall.clear()
                 CoreServiceManager.stopCoreLoop()
+                closeRynetTun()
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -90,8 +120,10 @@ class CoreRootService : Service(), ServiceControl {
 
     /** Install the routing off the main thread; it can take seconds (it waits for the tun). */
     private fun installRules() {
+        val rynet = usesRynet()
+        if (!rynet) closeRynetTun()
         setupJob = CoroutineScope(Dispatchers.IO).launch {
-            if (!RootProxyManager.start(this@CoreRootService)) {
+            if (!RootProxyManager.start(this@CoreRootService, rynet)) {
                 LogUtil.e(AppConfig.TAG, "StartCore-Root: failed to start root mode, stopping")
                 // Posted: stopping waits for this very job to finish.
                 mainHandler.post { stopService() }
@@ -127,6 +159,7 @@ class CoreRootService : Service(), ServiceControl {
             RootProxyManager.stop(this)
             RootFirewall.clear()
             CoreServiceManager.stopCoreLoop()
+            closeRynetTun()
         }
     }
 
@@ -159,7 +192,10 @@ class CoreRootService : Service(), ServiceControl {
             if (!active) return
             runBlocking { setupJob?.cancelAndJoin() }
             setupJob = null
-            if (!RootProxyManager.start(this)) {
+            // A move between the cores comes here too: the old one has stopped by now.
+            val rynet = usesRynet()
+            if (!rynet) closeRynetTun()
+            if (!RootProxyManager.start(this, rynet)) {
                 LogUtil.e(AppConfig.TAG, "StartCore-Root: rules could not be reinstalled, stopping")
                 mainHandler.post { stopService() }
             }

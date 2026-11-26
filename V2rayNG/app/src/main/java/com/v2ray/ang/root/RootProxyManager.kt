@@ -19,7 +19,8 @@ import java.io.File
  *
  * A bundled `hev-socks5-tunnel` binary (run as root) creates a tun device and forwards it to
  * the in-process core's SOCKS inbound; a mangle MARK chain plus a dedicated routing table /
- * ip rule steer all traffic into the tun. Full TCP + UDP.
+ * ip rule steer all traffic into the tun. Full TCP + UDP. On the ryNet core there is no hev: the
+ * core reads its own tun ([RootTun]), and the same marking and routing point at that instead.
  *
  * All rules live in dedicated chains ([AppConfig.ROOT_IPTABLES_CHAIN] in the mangle
  * table, [AppConfig.ROOT_FWD_CHAIN] for LAN sharing) plus a dedicated routing table, so
@@ -52,9 +53,10 @@ object RootProxyManager {
         "::1/128", "fe80::/10", "fc00::/7", "ff00::/8"
     )
 
-    fun start(context: Context): Boolean {
-        val tunnel = buildTun2socksSetup(context) ?: return false
-        if (tunnel == installedTunnel && isTunnelAlive(context)) {
+    /** @param rynet the core runs on ryNet's own tun ([RootTun]) rather than behind hev. */
+    fun start(context: Context, rynet: Boolean = false): Boolean {
+        val tunnel = buildTun2socksSetup(context, rynet = rynet) ?: return false
+        if (tunnel == installedTunnel && isTunnelAlive(context, rynet)) {
             // Same tunnel and marking as the ones in place, as after a server switch. Taking them
             // down to put them back left the device without rules until the helper came up again
             // (half a second and more), and its traffic went out directly meanwhile. Only the
@@ -77,7 +79,8 @@ object RootProxyManager {
     }
 
     /** The helper still runs and its interface is still there, so rules pointing at it work. */
-    private fun isTunnelAlive(context: Context): Boolean {
+    private fun isTunnelAlive(context: Context, rynet: Boolean): Boolean {
+        if (rynet) return RootShell.exec("ip link show ${RootTun.NAME} >/dev/null 2>&1").success
         val pidFile = File(File(context.filesDir, AppConfig.ROOT_RUNTIME_DIR), "tun2socks.pid").absolutePath
         return RootShell.exec("ip link show $TUN >/dev/null 2>&1 && kill -0 \$(cat '$pidFile') 2>/dev/null").success
     }
@@ -154,14 +157,17 @@ object RootProxyManager {
      *   VpnService and only forwarded clients are routed into this tun.
      * @param forceLanShare force the LAN/tethering forward rules on regardless of the pref
      *   (used by VPN-mode sharing, where the whole point is forwarding clients).
+     * @param rynet route into ryNet's own tun ([RootTun], already created and read by the core)
+     *   instead of starting hev: only its addresses are set up here, the rest is the same.
      */
     private fun buildTun2socksSetup(
         context: Context,
         captureDeviceTraffic: Boolean = true,
         forceLanShare: Boolean = false,
+        rynet: Boolean = false,
     ): String? {
         val bin = File(context.applicationInfo.nativeLibraryDir, AppConfig.ROOT_TUN2SOCKS_BIN)
-        if (!bin.exists()) {
+        if (!rynet && !bin.exists()) {
             LogUtil.e(AppConfig.TAG, "RootProxyManager: hev-socks5-tunnel binary missing at ${bin.absolutePath}")
             return null
         }
@@ -190,6 +196,7 @@ object RootProxyManager {
         val firewall = if (captureDeviceTraffic) RootFirewall.currentPlan() else null
         val directUids = firewall?.directUids?.sorted()?.map { it.toString() }.orEmpty()
 
+        val tun = if (rynet) RootTun.NAME else TUN
         return buildString {
             appendLine("set -e")
             appendLine("BIN='${bin.absolutePath}'")
@@ -198,30 +205,34 @@ object RootProxyManager {
             // write would be reverted — re-pin it from a small root loop instead.
             appendLine("nohup sh -c 'while true; do echo ${AppConfig.ROOT_OOM_SCORE} > /proc/$corePid/oom_score_adj 2>/dev/null; sleep 5; done' >/dev/null 2>&1 &")
             appendLine("echo \$! > '$oomGuardPid'")
-            // tun device node
-            appendLine("if [ ! -e /dev/net/tun ]; then mkdir -p /dev/net; mknod /dev/net/tun c 10 200; chmod 666 /dev/net/tun; fi")
-            // hev-socks5-tunnel config: it creates the tun ($TUN) itself and forwards it to the
-            // in-process core's SOCKS inbound on loopback. MTU comes from the existing VPN MTU
-            // setting. No fwmark on hev's sockets: its only upstream connection is to 127.0.0.1
-            // (loopback, already RETURNed by the 127.0.0.0/8 bypass) and the core's real outbound
-            // runs as the app uid (RETURNed by the uid-owner rule), so traffic can't loop.
-            appendLine("cat > '$cfgFile' <<'HEVCFG'")
-            append(buildHevConfig(port, ipv6))
-            appendLine("HEVCFG")
-            appendLine("nohup \"\$BIN\" '$cfgFile' >'$logFile' 2>&1 &")
-            appendLine("T2S_PID=\$!")
-            appendLine("echo \$T2S_PID > '$pidFile'")
-            appendLine("echo ${AppConfig.ROOT_OOM_SCORE} > /proc/\$T2S_PID/oom_score_adj 2>/dev/null || true")
-            // wait for the interface hev creates to appear
-            appendLine("i=0; while [ \$i -lt 20 ]; do ip link show $TUN >/dev/null 2>&1 && break; sleep 0.3; i=\$((i+1)); done")
-            appendLine("ip link show $TUN >/dev/null 2>&1 || { echo 'tun device did not come up'; cat '$logFile' 2>/dev/null; exit 1; }")
-            // relax reverse-path filtering for the tun
-            appendLine("echo 0 > /proc/sys/net/ipv4/conf/$TUN/rp_filter 2>/dev/null || true")
-            appendLine("echo 0 > /proc/sys/net/ipv4/conf/all/rp_filter 2>/dev/null || true")
-            // address + default route in a dedicated table
-            appendLine("ip addr add ${AppConfig.ROOT_TUN_ADDR_V4} dev $TUN 2>/dev/null || true")
-            appendLine("ip link set dev $TUN up")
-            appendLine("ip route replace default dev $TUN table $TABLE")
+            if (rynet) {
+                append(buildRynetTunSetup(ipv6 && captureDeviceTraffic))
+            } else {
+                // tun device node
+                appendLine("if [ ! -e /dev/net/tun ]; then mkdir -p /dev/net; mknod /dev/net/tun c 10 200; chmod 666 /dev/net/tun; fi")
+                // hev-socks5-tunnel config: it creates the tun ($TUN) itself and forwards it to the
+                // in-process core's SOCKS inbound on loopback. MTU comes from the existing VPN MTU
+                // setting. No fwmark on hev's sockets: its only upstream connection is to 127.0.0.1
+                // (loopback, already RETURNed by the 127.0.0.0/8 bypass) and the core's real outbound
+                // runs as the app uid (RETURNed by the uid-owner rule), so traffic can't loop.
+                appendLine("cat > '$cfgFile' <<'HEVCFG'")
+                append(buildHevConfig(port, ipv6))
+                appendLine("HEVCFG")
+                appendLine("nohup \"\$BIN\" '$cfgFile' >'$logFile' 2>&1 &")
+                appendLine("T2S_PID=\$!")
+                appendLine("echo \$T2S_PID > '$pidFile'")
+                appendLine("echo ${AppConfig.ROOT_OOM_SCORE} > /proc/\$T2S_PID/oom_score_adj 2>/dev/null || true")
+                // wait for the interface hev creates to appear
+                appendLine("i=0; while [ \$i -lt 20 ]; do ip link show $TUN >/dev/null 2>&1 && break; sleep 0.3; i=\$((i+1)); done")
+                appendLine("ip link show $TUN >/dev/null 2>&1 || { echo 'tun device did not come up'; cat '$logFile' 2>/dev/null; exit 1; }")
+                // relax reverse-path filtering for the tun
+                appendLine("echo 0 > /proc/sys/net/ipv4/conf/$TUN/rp_filter 2>/dev/null || true")
+                appendLine("echo 0 > /proc/sys/net/ipv4/conf/all/rp_filter 2>/dev/null || true")
+                // address + default route in a dedicated table
+                appendLine("ip addr add ${AppConfig.ROOT_TUN_ADDR_V4} dev $TUN 2>/dev/null || true")
+                appendLine("ip link set dev $TUN up")
+            }
+            appendLine("ip route replace default dev $tun table $TABLE")
             appendLine("ip rule add fwmark $MARK table $TABLE priority $PRIORITY")
             // mark the device's own packets into the tun (Root mode only)
             if (captureDeviceTraffic) {
@@ -229,15 +240,15 @@ object RootProxyManager {
             }
             // optionally route hotspot / USB-tethered clients through the tun too
             if (lanShare) {
-                append(buildLanShareSetup(captureDeviceTraffic, ipv6))
+                append(buildLanShareSetup(captureDeviceTraffic, ipv6, tun = tun, vpnTun = rynet))
             }
             if (captureDeviceTraffic) {
                 // IPv6 is best-effort: never fail the (working) IPv4 setup over it.
                 appendLine("set +e")
                 if (ipv6) {
-                    // route the device's v6 into the tun, same as v4
-                    appendLine("ip -6 addr add ${AppConfig.ROOT_TUN_ADDR_V6} dev $TUN 2>/dev/null || true")
-                    appendLine("ip -6 route replace default dev $TUN table $TABLE 2>/dev/null || true")
+                    // route the device's v6 into the tun, same as v4 (ryNet's has its address already)
+                    if (!rynet) appendLine("ip -6 addr add ${AppConfig.ROOT_TUN_ADDR_V6} dev $TUN 2>/dev/null || true")
+                    appendLine("ip -6 route replace default dev $tun table $TABLE 2>/dev/null || true")
                     appendLine("ip -6 rule add fwmark $MARK table $TABLE priority $PRIORITY 2>/dev/null || true")
                     append(buildMangleMarking("ip6tables", appUid, perAppEnabled, bypassApps, selectedUids, directUids))
                 } else {
@@ -247,6 +258,22 @@ object RootProxyManager {
                 }
             }
         }
+    }
+
+    /**
+     * Addresses of ryNet's tun in root mode: the ones its stack is built for (rv-android
+     * `TUN_V4` and the v6 pair), as the VpnService gives them in VPN mode, and the MTU it is
+     * started with. The interface itself exists already ([RootTun]); it is down until here.
+     */
+    private fun buildRynetTunSetup(ipv6: Boolean): String = buildString {
+        val tun = RootTun.NAME
+        appendLine("ip link show $tun >/dev/null 2>&1 || { echo 'ryNet tun is gone'; exit 1; }")
+        // Answers come out of the tun with Internet source addresses, to the device's own.
+        appendLine("echo 0 > /proc/sys/net/ipv4/conf/$tun/rp_filter 2>/dev/null || true")
+        appendLine("echo 0 > /proc/sys/net/ipv4/conf/all/rp_filter 2>/dev/null || true")
+        appendLine("ip addr replace ${RynetCore.TUN_V4}/30 dev $tun")
+        if (ipv6) appendLine("ip -6 addr replace ${RynetCore.TUN_V6}/126 dev $tun 2>/dev/null || true")
+        appendLine("ip link set dev $tun mtu ${SettingsManager.getVpnMtu()} up")
     }
 
     /**
