@@ -291,16 +291,11 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
 
     private fun applyRunningState(isLoading: Boolean, isRunning: Boolean) {
         val hub = binding.connectionHub
-        if (isLoading) {
-            // Keep whatever icon/shape is already showing — the transition to the real
-            // play/stop state happens once isRunning resolves, no intermediate glyph.
-            // While loading, isRunning is the state being left: a tap on a running connection
-            // is a disconnect.
-            hub.tvConnectionStatus.text = getString(
-                if (isRunning) R.string.shrimp_disconnecting else R.string.shrimp_connecting
-            )
-            return
-        }
+        // While the service works, icon, shape and texts keep the state being left and the
+        // button breathes; everything changes once, to where it ended. A "Connecting…" line
+        // used to flash between the two states on every quick connect or disconnect.
+        hub.btnConnection.setBusy(isLoading)
+        if (isLoading) return
 
         timerHandler.removeCallbacks(timerTick)
         // The traffic bar's wave follows the connection.

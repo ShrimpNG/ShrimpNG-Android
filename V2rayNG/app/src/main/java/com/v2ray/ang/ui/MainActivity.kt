@@ -72,6 +72,8 @@ class MainActivity : HelperBaseActivity() {
     private val requestVpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == RESULT_OK) {
             startV2Ray()
+        } else {
+            endConnectWait()
         }
     }
 
@@ -326,6 +328,7 @@ class MainActivity : HelperBaseActivity() {
     private fun startV2Ray() {
         if (MmkvManager.getSelectServer().isNullOrEmpty()) {
             toast(R.string.title_file_chooser)
+            endConnectWait()
             return
         }
 
@@ -334,6 +337,11 @@ class MainActivity : HelperBaseActivity() {
         }
 
         CoreServiceManager.startVService(this)
+    }
+
+    /** Nothing was started after the tap: re-emit the state so Home stops waiting for it. */
+    private fun endConnectWait() {
+        mainViewModel.isRunning.value = mainViewModel.isRunning.value == true
     }
 
     fun restartV2Ray() {
