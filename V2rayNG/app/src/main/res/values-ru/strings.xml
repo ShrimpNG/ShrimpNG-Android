@@ -437,6 +437,7 @@
     <string name="connection_connected">Подключено</string>
     <string name="connection_not_connected">Не подключено</string>
     <string name="shrimp_connecting">Подключение…</string>
+    <string name="shrimp_disconnecting">Отключение…</string>
     <string name="shrimp_connection_timer_inline">· %s</string>
     <string name="shrimp_tap_to_connect">Нажмите для подключения</string>
     <string name="shrimp_tap_to_disconnect">Нажмите для отключения</string>

@@ -436,6 +436,7 @@
     <string name="connection_connected">Connected</string>
     <string name="connection_not_connected">Not connected</string>
     <string name="shrimp_connecting">Connecting…</string>
+    <string name="shrimp_disconnecting">Disconnecting…</string>
     <string name="shrimp_connection_timer_inline">· %s</string>
     <string name="shrimp_tap_to_connect">Tap to connect</string>
     <string name="shrimp_tap_to_disconnect">Tap to disconnect</string>

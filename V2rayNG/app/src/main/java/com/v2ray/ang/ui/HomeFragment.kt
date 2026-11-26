@@ -113,7 +113,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
             setIconTint(com.google.android.material.color.MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnPrimaryContainer))
             setOnClickListener {
                 connectTappedAt = SystemClock.elapsedRealtime()
-                applyRunningState(isLoading = true, isRunning = false)
+                applyRunningState(isLoading = true, isRunning = mainViewModel.isRunning.value == true)
                 ownerActivity.connectOrDisconnect()
             }
         }
@@ -283,7 +283,11 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         if (isLoading) {
             // Keep whatever icon/shape is already showing — the transition to the real
             // play/stop state happens once isRunning resolves, no intermediate glyph.
-            hub.tvConnectionStatus.text = getString(R.string.shrimp_connecting)
+            // While loading, isRunning is the state being left: a tap on a running connection
+            // is a disconnect.
+            hub.tvConnectionStatus.text = getString(
+                if (isRunning) R.string.shrimp_disconnecting else R.string.shrimp_connecting
+            )
             return
         }
 
