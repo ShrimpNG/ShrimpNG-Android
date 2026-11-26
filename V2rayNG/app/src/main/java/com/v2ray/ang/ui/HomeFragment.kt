@@ -81,6 +81,8 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         FragmentHomeBinding.inflate(inflater, container, false)
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        // Before the dock's height joins the list's bottom padding (it reads the layout's own).
+        com.v2ray.ang.ui.widget.ScrollEdgeFade.attach(binding.recyclerServers)
         keepClearOfDock(listOfNotNull(binding.recyclerServers, binding.layoutEmpty, binding.paneSide))
         serverAdapter = HomeServerAdapter(ActivityAdapterListener())
         binding.recyclerServers.layoutManager = LinearLayoutManager(requireContext())
