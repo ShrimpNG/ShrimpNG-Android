@@ -38,6 +38,26 @@
         android:orientation="horizontal">
 
         <FrameLayout
+            android:id="@+id/btn_chain_entry"
+            android:layout_width="48dp"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_action_chain"
+            android:clickable="true"
+            android:contentDescription="@string/chain_entry_set"
+            android:focusable="true">
+
+            <ImageView
+                android:id="@+id/iv_chain_entry"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_link_24dp"
+                app:tint="?attr/colorOnSecondary" />
+
+        </FrameLayout>
+
+        <FrameLayout
             android:id="@+id/btn_copy_json"
             android:layout_width="48dp"
             android:layout_height="match_parent"

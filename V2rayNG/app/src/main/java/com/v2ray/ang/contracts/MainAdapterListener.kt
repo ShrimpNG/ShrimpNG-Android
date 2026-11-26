@@ -23,4 +23,7 @@ interface MainAdapterListener : BaseAdapterListener {
     /** Measure this one server. Defaulted to a no-op so other implementers are unaffected. */
     fun onPingServer(guid: String) {}
 
+    /** Make this server the chain's entry, or turn the chain off when it already is. */
+    fun onChainEntry(profile: ProfileItem) {}
+
 }

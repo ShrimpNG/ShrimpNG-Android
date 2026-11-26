@@ -35,6 +35,7 @@ import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.AngConfigManager
+import com.v2ray.ang.handler.ChainManager
 import com.v2ray.ang.handler.ConnectionTimer
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
@@ -110,6 +111,14 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         binding.paneSide?.let { endAtMiddle(it) }
         if (savedInstanceState == null) playEntrance()
 
+        binding.connectionHub.chipChain.apply {
+            closeIconContentDescription = getString(R.string.chain_off)
+            setOnCloseIconClickListener {
+                ChainManager.clear()
+                afterChainChanged()
+            }
+            setOnClickListener { scrollToChainEntry() }
+        }
         binding.connectionHub.btnConnection.apply {
             setFillColor(com.google.android.material.color.MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimaryContainer))
             setIconTint(com.google.android.material.color.MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnPrimaryContainer))
@@ -311,6 +320,48 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
             hub.tvConnectionDetail.text = getString(R.string.shrimp_tap_to_connect)
             hub.tvConnectionTimer.visibility = View.GONE
         }
+        bindChainChip()
+    }
+
+    /**
+     * The chain in the hub, where the tap hint was: the entry, or the whole path while
+     * connected. Named from its key rather than the profile, so an entry gone in a refresh still
+     * shows (and can be turned off).
+     */
+    private fun bindChainChip() {
+        val hub = binding.connectionHub
+        val key = ChainManager.entryKey()
+        if (key == null) {
+            hub.chipChain.visibility = View.GONE
+            hub.tvConnectionDetail.visibility = View.VISIBLE
+            return
+        }
+        val entryName = key.substringAfter('|')
+        val selected = MmkvManager.getSelectServer()
+        val exit = selected?.let { MmkvManager.decodeServerConfig(it) }
+        val running = mainViewModel.isRunning.value == true
+        hub.chipChain.text = if (running && exit != null && ChainManager.takes(exit)) {
+            getString(R.string.chain_hub_path, entryName, exit.remarks.trim())
+        } else {
+            getString(R.string.chain_hub_entry, entryName)
+        }
+        hub.chipChain.visibility = View.VISIBLE
+        hub.tvConnectionDetail.visibility = View.GONE
+    }
+
+    /** The entry changed or the chain went off: rows, hub, and a connection that is up. */
+    private fun afterChainChanged() {
+        serverAdapter.notifyChainChanged()
+        bindChainChip()
+        if (mainViewModel.isRunning.value == true) ownerActivity.restartV2Ray()
+    }
+
+    private fun scrollToChainEntry() {
+        val guid = ChainManager.entry()?.first ?: return
+        val position = mainViewModel.serversCache.indexOfFirst { it.guid == guid }
+        if (position < 0) return
+        val cardRows = if (binding.subscriptionCard == null) 1 else 0
+        binding.recyclerServers.smoothScrollToPosition(position + cardRows)
     }
 
     private fun ensureActiveSubscription() {
@@ -723,6 +774,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
                 ownerActivity.restartV2Ray()
             }
             serverAdapter.notifySelectionChanged(selected, guid)
+            bindChainChip()
         }
     }
 
@@ -807,6 +859,10 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
                 mainViewModel.updateCache()
                 refreshServerList()
             }
+        }
+        override fun onChainEntry(profile: ProfileItem) {
+            ChainManager.toggle(profile)
+            afterChainChanged()
         }
         override fun onCopyJson(guid: String) = shareFullContent(guid)
         override fun onCopyLink(guid: String) = share2Clipboard(guid)

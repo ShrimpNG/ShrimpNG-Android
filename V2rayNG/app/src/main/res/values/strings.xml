@@ -740,6 +740,18 @@
     <string name="title_pref_core_engine">Core</string>
     <string name="title_core_category">Core</string>
     <string name="core_in_use">Currently using the %1$s core</string>
+    <string name="chain_entry_set">Make this the chain entry</string>
+    <string name="chain_entry_unset">Stop entering the chain here</string>
+    <string name="chain_role_entry">chain entry</string>
+    <string name="chain_role_exit">exit</string>
+    <string name="chain_hub_entry">Entry through %1$s</string>
+    <string name="chain_hub_path">%1$s → %2$s</string>
+    <string name="chain_off">Turn the chain off</string>
+    <string name="chain_skip_same">Chain not used: the selected server is the entry itself</string>
+    <string name="chain_skip_exit_protocol">Chain not used: %1$s cannot go through another server</string>
+    <string name="chain_skip_exit_none">Chain not used: the selected server has no proxy</string>
+    <string name="chain_skip_entry_bad">Chain not used: the entry server has no proxy</string>
+    <string name="chain_skip_entry_gone">Chain not used: the entry server is no longer in the list</string>
     <string name="github" translatable="false">GitHub</string>
     <string name="about_core_title">%1$s core</string>
     <string name="shrimp_ping_ms">%1$dms</string>

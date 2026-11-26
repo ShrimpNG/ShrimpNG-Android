@@ -196,6 +196,9 @@ object AppConfig {
     const val PREF_SHOW_SERVER_ADDRESS_HOME = "pref_show_server_address_home"
     const val PREF_APP_ICON = "pref_app_icon"
     const val PREF_FAVORITE_SERVERS = "pref_favorite_servers"
+
+    /** The chain's entry server, by FavoritesManager.keyOf; empty when the chain is off. */
+    const val PREF_CHAIN_ENTRY = "pref_chain_entry"
     const val PREF_FINGERPRINT_OVERRIDES = "pref_fingerprint_overrides"
     const val PREF_FINGERPRINT_AUTO_FALLBACK = "pref_fingerprint_auto_fallback"
     const val PREF_TUNNEL_WATCHDOG = "pref_tunnel_watchdog"

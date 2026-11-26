@@ -83,6 +83,31 @@
                 android:textAppearance="?attr/textAppearanceBodyMedium"
                 android:textColor="?attr/colorOnSurfaceVariant" />
 
+            <!-- The chain, in place of the hint under the status (HomeFragment.bindChainChip). -->
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chip_chain"
+                style="@style/Widget.Material3.Chip.Assist"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/padding_spacing_dp4"
+                android:ellipsize="end"
+                android:maxWidth="320dp"
+                android:singleLine="true"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                android:textColor="?attr/colorOnSurface"
+                android:visibility="gone"
+                app:chipBackgroundColor="?attr/colorSurfaceContainerHighest"
+                app:chipIcon="@drawable/ic_link_24dp"
+                app:chipIconSize="18dp"
+                app:chipIconTint="?attr/colorOnSurfaceVariant"
+                app:chipMinHeight="32dp"
+                app:chipStrokeWidth="0dp"
+                app:closeIconTint="?attr/colorOnSurfaceVariant"
+                app:closeIconVisible="true"
+                app:ensureMinTouchTargetSize="false"
+                tools:text="Вход через 🇳🇱 Нидерланды"
+                tools:visibility="visible" />
+
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton

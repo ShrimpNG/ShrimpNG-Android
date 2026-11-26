@@ -8,9 +8,11 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.drawable.Animatable
 import android.os.SystemClock
+import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -36,6 +38,7 @@ import com.v2ray.ang.dto.entities.ServersCache
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.extension.nullIfBlank
 import com.v2ray.ang.handler.AngConfigManager
+import com.v2ray.ang.handler.ChainManager
 import com.v2ray.ang.handler.FavoritesManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.databinding.ItemHomeServerPlaceholderBinding
@@ -62,6 +65,9 @@ class HomeServerAdapter(
 
         /** Redraw only the selection outline, fading it, instead of rebinding the row. */
         const val PAYLOAD_SELECTION = "selection"
+
+        /** Redraw only what a row says about the chain (its role, its button). */
+        const val PAYLOAD_CHAIN = "chain"
         const val SELECTION_FADE_MS = 220L
 
         /** How far a tapped card sinks before it springs back, and how long it stays down. */
@@ -194,6 +200,11 @@ class HomeServerAdapter(
     }
 
     /** The outline moves from one row to the other, fading, with no other row redrawn. */
+    /** The chain's entry changed: every row may have gained or lost a role. */
+    fun notifyChainChanged() {
+        if (data.isNotEmpty()) notifyItemRangeChanged(0, data.size, PAYLOAD_CHAIN)
+    }
+
     fun notifySelectionChanged(oldGuid: String?, newGuid: String) {
         listOfNotNull(oldGuid, newGuid).distinct().forEach { guid ->
             val index = data.indexOfFirst { it.guid == guid }
@@ -232,8 +243,10 @@ class HomeServerAdapter(
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
-        if (holder is ViewHolder && payloads.isNotEmpty() && payloads.all { it == PAYLOAD_SELECTION }) {
-            holder.bindSelection(data[position].guid, animate = true)
+        if (holder is ViewHolder && payloads.isNotEmpty() && payloads.all { it == PAYLOAD_SELECTION || it == PAYLOAD_CHAIN }) {
+            // The chain's exit is the selected server, so a selection moves its label too.
+            if (PAYLOAD_SELECTION in payloads) holder.bindSelection(data[position].guid, animate = true)
+            holder.bindChain(data[position])
         } else {
             onBindViewHolder(holder, position)
         }
@@ -352,18 +365,7 @@ class HomeServerAdapter(
             binding.tvServerProtocol.text = protocol
             binding.tvServerProtocol.visibility = if (protocol.isEmpty()) View.GONE else View.VISIBLE
             binding.tvServerProtocol.setOnClickListener { showProtocolInfo(profile) }
-
-            // The second line: protocol, then the provider's description, then the address, all
-            // on one line cut with an ellipsis. Kept even when empty (INVISIBLE), so a card never
-            // changes height with what it has to say.
-            val detail = listOfNotNull(
-                profile.serverDescription?.nullIfBlank(),
-                getAddress(profile).nullIfBlank(),
-            ).joinToString(SEPARATOR)
-            binding.tvServerDetail.text = if (protocol.isNotEmpty() && detail.isNotEmpty()) SEPARATOR + detail else detail
-            binding.tvServerDetail.visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
-            binding.layoutServerMeta.visibility =
-                if (protocol.isEmpty() && detail.isEmpty()) View.INVISIBLE else View.VISIBLE
+            bindChain(item)
 
             // Formatted here rather than on the DTO, which has no Context and so could only ever
             // emit an untranslated "ms" — and "-1ms" for a failure, which reads as a measurement
@@ -388,7 +390,7 @@ class HomeServerAdapter(
             val canCopyLink = !profile.configType.isComplexType()
             binding.btnCopyLink.visibility = if (canCopyLink) View.VISIBLE else View.GONE
             val density = binding.root.resources.displayMetrics.density
-            revealEndWidth = ((if (canCopyLink) 3 else 2) * ACTION_WIDTH_DP + REVEAL_GAP_DP) * density
+            revealEndWidth = ((if (canCopyLink) 4 else 3) * ACTION_WIDTH_DP + REVEAL_GAP_DP) * density
 
             closeReveal(animate = false)
 
@@ -463,6 +465,10 @@ class HomeServerAdapter(
                 closeReveal(animate = true)
                 listener.onPingServer(guid)
             }
+            binding.btnChainEntry.setOnClickListener {
+                closeReveal(animate = true)
+                listener.onChainEntry(profile)
+            }
             binding.btnCopyJson.setOnClickListener {
                 closeReveal(animate = true)
                 listener.onCopyJson(guid)
@@ -517,6 +523,48 @@ class HomeServerAdapter(
          * The selected server's outline. When it moves to another row it fades out here and in
          * there at full width: growing a 2 dp stroke from nothing steps a pixel at a time.
          */
+        /**
+         * The second line — protocol, then the chain role, the provider's description and the
+         * address, on one line cut with an ellipsis; kept even when empty (INVISIBLE), so a card
+         * never changes height with what it has to say — and the chain button behind the card.
+         */
+        fun bindChain(item: ServersCache) {
+            val profile = item.profile
+            val context = binding.root.context
+            val isEntry = ChainManager.isEntry(profile)
+            val role = when {
+                isEntry -> context.getString(R.string.chain_role_entry)
+                item.guid == MmkvManager.getSelectServer() && ChainManager.takes(profile) -> context.getString(R.string.chain_role_exit)
+                else -> null
+            }
+            val protocol = binding.tvServerProtocol.text
+            val detail = listOfNotNull(
+                profile.serverDescription?.nullIfBlank(),
+                getAddress(profile).nullIfBlank(),
+            ).joinToString(SEPARATOR)
+            val line = SpannableStringBuilder()
+            if (role != null) {
+                if (protocol.isNotEmpty()) line.append(SEPARATOR)
+                val onSurface = com.google.android.material.color.MaterialColors.getColor(
+                    binding.root, com.google.android.material.R.attr.colorOnSurface
+                )
+                line.append(role, StyleSpan(Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                line.setSpan(ForegroundColorSpan(onSurface), line.length - role.length, line.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (detail.isNotEmpty()) {
+                if (line.isNotEmpty() || protocol.isNotEmpty()) line.append(SEPARATOR)
+                line.append(detail)
+            }
+            binding.tvServerDetail.text = line
+            binding.tvServerDetail.visibility = if (line.isEmpty()) View.GONE else View.VISIBLE
+            binding.layoutServerMeta.visibility =
+                if (protocol.isEmpty() && line.isEmpty()) View.INVISIBLE else View.VISIBLE
+
+            binding.ivChainEntry.setImageResource(if (isEntry) R.drawable.ic_link_off_24dp else R.drawable.ic_link_24dp)
+            binding.btnChainEntry.contentDescription =
+                context.getString(if (isEntry) R.string.chain_entry_unset else R.string.chain_entry_set)
+        }
+
         fun bindSelection(guid: String, animate: Boolean) {
             val card = binding.cardRoot
             selectionAnimator?.cancel()

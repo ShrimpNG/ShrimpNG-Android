@@ -421,6 +421,7 @@ object CoreServiceManager {
         if (!result.status) {
             error(result.errorMessage.ifBlank { "Failed to get V2Ray config" })
         }
+        if (result.notice.isNotEmpty()) mainHandler.post { service.toast(result.notice) }
 
         val mFilter = IntentFilter(AppConfig.BROADCAST_ACTION_SERVICE)
         mFilter.addAction(Intent.ACTION_SCREEN_ON)
@@ -881,6 +882,7 @@ object CoreServiceManager {
         }
         LogUtil.d(AppConfig.TAG, result.content)
         if (generation != stopGeneration) return
+        if (refresh && result.notice.isNotEmpty()) mainHandler.post { service.toast(result.notice) }
 
         // The core can change with the server or the settings, and the interface goes with it.
         var next = CoreEngine.plan(guid, config)

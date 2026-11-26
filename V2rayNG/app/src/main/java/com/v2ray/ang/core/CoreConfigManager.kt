@@ -14,6 +14,7 @@ import com.v2ray.ang.enums.BalancerStrategyType
 import com.v2ray.ang.enums.CoreResolvedType
 import com.v2ray.ang.enums.EConfigType
 import com.v2ray.ang.extension.isNotNullEmpty
+import com.v2ray.ang.handler.ChainManager
 import com.v2ray.ang.handler.FirewallManager
 import com.v2ray.ang.handler.FingerprintManager
 import com.v2ray.ang.handler.GeoRuleGuard
@@ -70,11 +71,20 @@ object CoreConfigManager {
      */
     fun getV2rayConfigForCore(context: Context, guid: String): ConfigResult {
         val result = getV2rayConfig(context, guid)
-        val plan = RootFirewall.prepare(context) ?: return result
-        if (!result.status || plan.portByUid.isEmpty()) return result
+        val plan = RootFirewall.prepare(context)?.takeIf { it.portByUid.isNotEmpty() }
+        val chained = ChainManager.isOn()
+        if (!result.status || (plan == null && !chained)) return result
         val json = JsonUtil.parseString(result.content)?.takeIf { it.isJsonObject }?.asJsonObject ?: return result
-        RootFirewall.attachTo(json, plan)
-        return JsonUtil.toJsonPretty(json)?.let { result.copy(content = it) } ?: result
+        plan?.let { RootFirewall.attachTo(json, it) }
+        // After the firewall: its per-app rules name the exit's outbounds, which the chain may
+        // replace with balancers.
+        val notice = if (chained) {
+            val name = MmkvManager.decodeServerConfig(guid)?.remarks.orEmpty()
+            ChainManager.attach(context, guid, name, json).orEmpty()
+        } else {
+            ""
+        }
+        return JsonUtil.toJsonPretty(json)?.let { result.copy(content = it, notice = notice) } ?: result
     }
 
     /**
