@@ -38,6 +38,12 @@ import com.v2ray.ang.R
  */
 abstract class GroupedPreferenceFragment : PreferenceFragmentCompat() {
 
+    /**
+     * A row that is not a tile: it keeps its own layout, gets no background, and ends the group
+     * above it like a section label does — a note or a link under a group.
+     */
+    interface Untiled
+
     override fun setPreferenceScreen(preferenceScreen: PreferenceScreen?) {
         preferenceScreen?.let { applyGroupedLayouts(it) }
         super.setPreferenceScreen(preferenceScreen)
@@ -49,6 +55,7 @@ abstract class GroupedPreferenceFragment : PreferenceFragmentCompat() {
             pref.isIconSpaceReserved = false
             when (pref) {
                 is PreferenceCategory -> pref.layoutResource = R.layout.preference_category_m3
+                is Untiled -> Unit
                 else -> pref.layoutResource = R.layout.preference_m3
             }
             if (pref is CheckBoxPreference) {
@@ -119,10 +126,17 @@ abstract class GroupedPreferenceFragment : PreferenceFragmentCompat() {
                 view.background = null
                 return
             }
+            if (pref is Untiled) {
+                lp.setMargins(side, view.dp(8), side, 0)
+                view.layoutParams = lp
+                view.background = null
+                return
+            }
 
-            // A group is a run of tiles under the same parent; a category label ends one.
-            val first = prev == null || prev is PreferenceCategory || prev.parent != pref.parent
-            val last = next == null || next is PreferenceCategory || next.parent != pref.parent
+            // A group is a run of tiles under the same parent; a category label or an untiled
+            // row ends one.
+            val first = prev == null || prev is PreferenceCategory || prev is Untiled || prev.parent != pref.parent
+            val last = next == null || next is PreferenceCategory || next is Untiled || next.parent != pref.parent
             val top = when {
                 prev == null -> view.dp(8)
                 prev is PreferenceCategory -> 0

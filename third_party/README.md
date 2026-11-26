@@ -70,6 +70,10 @@ git clone https://github.com/yzewe/ryNet && cd ryNet && git checkout e1f27039283
 git archive HEAD core LICENSE README.md | tar -x -C ../third_party/rynet
 ```
 
+The core has no version of its own (its crates say 0.1.0); `RynetCore.VERSION` names the upstream
+release it follows plus the commit taken (`1.20.5+e1f2703`), shown in About. Bump it with the
+sources.
+
 ShrimpNG patch 1: the owner callback (`rv_core::engine::Owner`) takes a fourth argument, the host the
 connection is routed by (its fake-DNS name or the sniffed SNI/Host, `None` when there is none), so
 the connection journal can store hostnames on ryNet as it does on Xray. It is passed in

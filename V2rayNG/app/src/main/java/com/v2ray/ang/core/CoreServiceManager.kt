@@ -461,6 +461,8 @@ object CoreServiceManager {
 
         startBrowserDialer(service, config, dialerAddr)
 
+        // Before the UI hears of it: the settings' core line reads it on that message.
+        publishRunningCore()
         MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
         // Raised here rather than in MainViewModel's receiver, which only exists while the app is
         // on screen: connecting from the tile, the widget or a shortcut used to confirm nothing at
@@ -481,6 +483,12 @@ object CoreServiceManager {
         ConnectionLogRecorder.start(service)
         SessionLogRecorder.start(service, guid, config, attemptStartedAt)
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started successfully")
+    }
+
+    /** Tell the UI which core really runs (AppConfig.PREF_CORE_ENGINE_RUNNING). */
+    private fun publishRunningCore() {
+        val running = if (RynetCore.isRunning) AppConfig.CORE_ENGINE_RYNET else AppConfig.CORE_ENGINE_XRAY
+        MmkvManager.encodeSettings(AppConfig.PREF_CORE_ENGINE_RUNNING, "$running:${android.os.Process.myPid()}")
     }
 
     /** Where the browser dialer of this profile listens, or "" when it uses none. */
@@ -591,6 +599,7 @@ object CoreServiceManager {
             browserDialer = null
         }
 
+        MmkvManager.encodeSettings(AppConfig.PREF_CORE_ENGINE_RUNNING, "")
         MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_STOP_SUCCESS, "")
         MmkvManager.encodeSettings(AppConfig.PREF_CORE_ACTIVE, false)
         ConnectionTimer.markStopped()
@@ -929,6 +938,7 @@ object CoreServiceManager {
         }
 
         control.onCoreReloaded(rebuilt)
+        publishRunningCore()
         // The connection log's switch reaches the core by a reload like any other setting; the
         // recorder has to follow it, as it does on a start.
         ConnectionLogRecorder.start(service)

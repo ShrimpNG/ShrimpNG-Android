@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     The line under the core picker (CoreInfoPreference): which core is in use, and its source on
+     GitHub. Not a tile: it sits under the group, aligned with the section labels, and wraps the
+     button to a line of its own where the text leaves no room.
+-->
+<com.google.android.flexbox.FlexboxLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingHorizontal="@dimen/padding_spacing_dp8"
+    android:paddingTop="@dimen/padding_spacing_dp4"
+    app:alignItems="center"
+    app:flexWrap="wrap">
+
+    <TextView
+        android:id="@+id/tv_core_in_use"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:textColor="?attr/colorOnSurfaceVariant" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/padding_spacing_dp8"
+        android:layout_marginEnd="@dimen/padding_spacing_dp4"
+        android:importantForAccessibility="no"
+        android:text="·"
+        android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        tools:ignore="HardcodedText" />
+
+    <!-- A plain link in the accent colour, like the protocol on a server card: no fill. -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_core_github"
+        style="@style/Widget.Material3.Button.TextButton.Icon"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:minWidth="0dp"
+        android:minHeight="32dp"
+        android:paddingStart="4dp"
+        android:paddingEnd="6dp"
+        android:text="@string/github"
+        android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:textColor="?attr/colorPrimary"
+        app:icon="@drawable/ic_github_24dp"
+        app:iconPadding="4dp"
+        app:iconSize="16dp"
+        app:iconTint="?attr/colorPrimary" />
+
+</com.google.android.flexbox.FlexboxLayout>

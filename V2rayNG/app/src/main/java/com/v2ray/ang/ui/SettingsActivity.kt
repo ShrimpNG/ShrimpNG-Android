@@ -1,8 +1,12 @@
 package com.v2ray.ang.ui
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.view.View
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.CheckBoxPreference
@@ -17,6 +21,7 @@ import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.helper.MmkvPreferenceDataStore
 import com.v2ray.ang.root.RootManager
+import com.v2ray.ang.ui.widget.CoreInfoPreference
 import com.v2ray.ang.ui.widget.GroupedPreferenceFragment
 import com.v2ray.ang.util.DeveloperMode
 import com.v2ray.ang.util.Utils
@@ -66,10 +71,31 @@ class SettingsActivity : BaseActivity(), PreferenceFragmentCompat.OnPreferenceSt
             initPreferenceSummaries(preferenceScreen)
         }
 
+        private val coreInfo by lazy { findPreference<CoreInfoPreference>(AppConfig.PREF_CORE_INFO) }
+
+        /** A connection started, came back on another core, or stopped: the core line follows. */
+        private val stateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.getIntExtra("key", 0)) {
+                    AppConfig.MSG_STATE_START_SUCCESS, AppConfig.MSG_STATE_STOP_SUCCESS,
+                    AppConfig.MSG_STATE_NOT_RUNNING -> coreInfo?.refresh()
+                }
+            }
+        }
+
         override fun onResume() {
             super.onResume()
             setScreenTitle(R.string.title_settings)
             developerSettingsEntry?.isVisible = DeveloperMode.isEnabled()
+            coreInfo?.refresh()
+            ContextCompat.registerReceiver(
+                requireContext(), stateReceiver, IntentFilter(AppConfig.BROADCAST_ACTION_ACTIVITY), Utils.receiverFlags()
+            )
+        }
+
+        override fun onPause() {
+            runCatching { requireContext().unregisterReceiver(stateReceiver) }
+            super.onPause()
         }
     }
 
@@ -370,18 +396,15 @@ private fun PreferenceFragmentCompat.initPreferenceSummaries(root: androidx.pref
             }
 
             is ListPreference -> {
-                // The core's line also says what still runs on Xray whichever is picked.
-                fun summaryFor(entry: CharSequence?): CharSequence? =
-                    if (pref.key == AppConfig.PREF_CORE_ENGINE) {
-                        getString(R.string.summary_pref_core_engine, entry ?: "")
-                    } else {
-                        entry
-                    }
-                pref.summary = summaryFor(pref.entry ?: "")
+                pref.summary = pref.entry ?: ""
                 pref.setOnPreferenceChangeListener { p, newValue ->
                     val lp = p as ListPreference
                     val idx = lp.findIndexOfValue(newValue as? String)
-                    lp.summary = summaryFor((if (idx >= 0) lp.entries[idx] else newValue) as CharSequence?)
+                    lp.summary = (if (idx >= 0) lp.entries[idx] else newValue) as CharSequence?
+                    // The line under the core picker names the core in use.
+                    if (lp.key == AppConfig.PREF_CORE_ENGINE) {
+                        findPreference<CoreInfoPreference>(AppConfig.PREF_CORE_INFO)?.engine = newValue as? String
+                    }
                     true
                 }
             }

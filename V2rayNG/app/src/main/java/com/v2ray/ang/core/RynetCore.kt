@@ -40,6 +40,12 @@ object RynetCore {
     const val TUN_V4 = "172.19.0.1"
     const val TUN_V6 = "fdfe:dcba:9876::1"
 
+    /**
+     * What third_party/rynet is: the upstream release it follows and the commit taken (the core
+     * itself carries no version of its own, its crates say 0.1.0). Updated with the sources.
+     */
+    const val VERSION = "1.20.5+e1f2703"
+
     /** The tun fd that starts the core as a local proxy (proxy-only mode) instead. */
     const val NO_TUN = -1
 

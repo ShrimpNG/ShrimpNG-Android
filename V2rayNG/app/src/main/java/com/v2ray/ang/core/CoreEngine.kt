@@ -27,6 +27,9 @@ import com.v2ray.ang.util.LogUtil
 object CoreEngine {
     enum class Kind { XRAY, RYNET }
 
+    const val RYNET_NAME = "ryNet"
+    const val XRAY_NAME = "Xray"
+
     @Volatile
     private var rejected: Pair<String, String>? = null
 

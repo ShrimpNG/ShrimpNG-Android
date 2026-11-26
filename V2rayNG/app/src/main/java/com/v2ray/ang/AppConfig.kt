@@ -145,8 +145,17 @@ object AppConfig {
     const val PREF_OUTBOUND_DOMAIN_RESOLVE_METHOD = "pref_outbound_domain_resolve_method"
     const val PREF_MODE = "pref_mode"
 
-    /** Which core runs a VPN connection: [CORE_ENGINE_RYNET] (the default) or [CORE_ENGINE_XRAY]. */
+    /** Which core runs a connection: [CORE_ENGINE_RYNET] (the default) or [CORE_ENGINE_XRAY]. */
     const val PREF_CORE_ENGINE = "pref_core_engine"
+    /** The line under the core picker (CoreInfoPreference); stores nothing. */
+    const val PREF_CORE_INFO = "pref_core_info"
+    /**
+     * The core a connection really runs on and the service process running it,
+     * "[CORE_ENGINE_RYNET]:<pid>" or "[CORE_ENGINE_XRAY]:<pid>": written while one runs and emptied
+     * when it stops. The setting is only a wish, Xray takes over what ryNet cannot run; the pid
+     * tells a value left by a killed process (an update, a crash) from a live one.
+     */
+    const val PREF_CORE_ENGINE_RUNNING = "pref_core_engine_running"
     const val CORE_ENGINE_RYNET = "rynet"
     const val CORE_ENGINE_XRAY = "xray"
     const val PREF_ROOT_MODE_ENABLE = "pref_root_mode_enabled"
@@ -265,6 +274,8 @@ object AppConfig {
 
     /** Source of the "Calculator" disguise icon, reused under GPL-3.0. */
     const val SOURCE_CODE_URL = "$GITHUB_URL/ShrimpNG/ShrimpNG-Android"
+    const val RYNET_SOURCE_URL = "$GITHUB_URL/yzewe/ryNet"
+    const val XRAY_SOURCE_URL = "$GITHUB_URL/XTLS/Xray-core"
     const val FEEDBACK_URL = "https://t.me/+8j05BK1_GKk5YjYy"
     const val TG_CHANNEL_URL = "https://t.me/ShrimpNG"
     const val DELAY_TEST_URL = "https://www.gstatic.com/generate_204"

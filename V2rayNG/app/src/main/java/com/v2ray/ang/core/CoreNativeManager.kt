@@ -58,6 +58,10 @@ object CoreNativeManager {
      *
      * @return Version string of the V2Ray core
      */
+    /** The Xray version alone, "26.11.9", from libv2ray's "Lib v38, Xray-core v26.11.9"; null if unknown. */
+    fun getXrayVersion(): String? =
+        Regex("""Xray-core v?([0-9][0-9A-Za-z.\-]*)""").find(getLibVersion())?.groupValues?.get(1)
+
     fun getLibVersion(): String {
         return try {
             Libv2ray.checkVersionX()

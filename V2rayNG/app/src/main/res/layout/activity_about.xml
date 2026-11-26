@@ -49,7 +49,7 @@
                 android:layout_marginTop="@dimen/padding_spacing_dp4"
                 android:textAppearance="?attr/textAppearanceBodyMedium"
                 android:textColor="?attr/colorOnSurfaceVariant"
-                tools:text="v0.2.7 · Xray 26.7.5" />
+                tools:text="v0.3.2 · ryNet 1.20.5+e1f2703" />
 
             <TextView
                 android:id="@+id/tv_app_id"
@@ -98,6 +98,54 @@
                         android:text="@string/about_source_code_summary"
                         android:textAppearance="?attr/textAppearanceBodyMedium"
                         android:textColor="?attr/colorOnSurfaceVariant" />
+                </LinearLayout>
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_marginStart="@dimen/padding_spacing_dp8"
+                    android:importantForAccessibility="no"
+                    app:srcCompat="@drawable/ic_open_in_new_24dp"
+                    app:tint="?attr/colorOnSurfaceVariant" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- The core picked in the settings, linking to its source (AboutActivity.bindCore). -->
+        <com.google.android.material.card.MaterialCardView style="@style/Widget.ShrimpNG.GroupCard">
+
+            <LinearLayout
+                android:id="@+id/layout_core"
+                style="@style/Widget.ShrimpNG.SettingsHubRow">
+
+                <ImageView
+                    style="@style/Widget.ShrimpNG.SettingsHubRowIcon"
+                    android:backgroundTint="#8CD9CD"
+                    android:tint="#00504A"
+                    app:srcCompat="@drawable/ic_core_24dp" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/padding_spacing_dp16"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tv_core_title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textAppearance="?attr/textAppearanceBodyLarge"
+                        android:textColor="?attr/colorOnSurface"
+                        tools:text="ryNet core" />
+
+                    <TextView
+                        android:id="@+id/tv_core_summary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:textAppearance="?attr/textAppearanceBodyMedium"
+                        android:textColor="?attr/colorOnSurfaceVariant"
+                        tools:text="1.20.5+e1f2703 · GitHub" />
                 </LinearLayout>
 
                 <ImageView

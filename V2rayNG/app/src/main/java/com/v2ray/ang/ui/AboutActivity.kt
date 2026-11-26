@@ -6,7 +6,9 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.core.CoreEngine
 import com.v2ray.ang.core.CoreNativeManager
+import com.v2ray.ang.core.RynetCore
 import com.v2ray.ang.databinding.ActivityAboutBinding
 import com.v2ray.ang.enums.AppIconVariant
 import com.v2ray.ang.extension.toast
@@ -57,9 +59,7 @@ class AboutActivity : BaseActivity() {
             PrivacySheet().show(supportFragmentManager, "PrivacySheet")
         }
 
-        "v${BuildConfig.VERSION_NAME} · ${CoreNativeManager.getLibVersion()}".also {
-            binding.tvVersion.text = it
-        }
+        bindCore()
         BuildConfig.APPLICATION_ID.also {
             binding.tvAppId.text = it
         }
@@ -76,6 +76,19 @@ class AboutActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         bindHwid()
+    }
+
+    /** The core picked in the settings: in the version line, and as a row linking to its source. */
+    private fun bindCore() {
+        val xray = CoreEngine.preferred() == CoreEngine.Kind.XRAY
+        val name = if (xray) CoreEngine.XRAY_NAME else CoreEngine.RYNET_NAME
+        val version = if (xray) CoreNativeManager.getXrayVersion() ?: CoreNativeManager.getLibVersion() else RynetCore.VERSION
+        binding.tvVersion.text = "v${BuildConfig.VERSION_NAME} · $name $version"
+        binding.tvCoreTitle.text = getString(R.string.about_core_title, name)
+        binding.tvCoreSummary.text = "$version · ${getString(R.string.github)}"
+        binding.layoutCore.setOnClickListener {
+            Utils.openUri(this, if (xray) AppConfig.XRAY_SOURCE_URL else AppConfig.RYNET_SOURCE_URL)
+        }
     }
 
     /** The same ID [DeviceHwid] sends, custom override included — and whether it is sent at all. */

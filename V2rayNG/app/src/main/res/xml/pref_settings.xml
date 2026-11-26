@@ -41,12 +41,6 @@
             android:key="pref_mode"
             android:summary="%s"
             android:title="@string/title_mode" />
-        <ListPreference
-            android:defaultValue="rynet"
-            android:entries="@array/core_engine_entries"
-            android:entryValues="@array/core_engine_value"
-            android:key="pref_core_engine"
-            android:title="@string/title_pref_core_engine" />
         <CheckBoxPreference
             android:defaultValue="false"
             android:key="pref_fingerprint_auto_fallback"
@@ -57,6 +51,17 @@
             android:key="pref_tunnel_watchdog"
             android:summary="@string/summary_pref_tunnel_watchdog"
             android:title="@string/title_pref_tunnel_watchdog" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/title_core_category">
+        <ListPreference
+            android:defaultValue="rynet"
+            android:entries="@array/core_engine_entries"
+            android:entryValues="@array/core_engine_value"
+            android:key="pref_core_engine"
+            android:summary="%s"
+            android:title="@string/title_pref_core_engine" />
+        <com.v2ray.ang.ui.widget.CoreInfoPreference android:key="pref_core_info" />
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/title_ping_settings">
