@@ -1,6 +1,5 @@
 package com.v2ray.ang.ui.widget
 
-import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Typeface
 import android.text.SpannableString
@@ -55,14 +54,19 @@ class CoreInfoPreference(context: Context, attrs: AttributeSet?) :
     /**
      * The core of the running connection, or null when none runs. The service process is
      * killed without a word by an app update or a crash, leaving its last value behind; it
-     * counts only while a process of this app with that pid is alive.
+     * counts only while one of this app's services runs in a process with that pid. The
+     * service list is what Android still shows an app about its own other processes:
+     * getRunningAppProcesses lists only the caller, and their /proc entries are hidden.
      */
+    @Suppress("DEPRECATION")
     private fun runningEngine(): String? {
         val value = MmkvManager.decodeSettingsString(AppConfig.PREF_CORE_ENGINE_RUNNING).orEmpty()
         val engine = value.substringBefore(':')
         val pid = value.substringAfter(':', "").toIntOrNull() ?: return null
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return null
-        val alive = runCatching { am.runningAppProcesses.orEmpty().any { it.pid == pid } }.getOrDefault(false)
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return null
+        val alive = runCatching {
+            am.getRunningServices(Int.MAX_VALUE).orEmpty().any { it.pid == pid && it.started }
+        }.getOrDefault(false)
         return engine.takeIf { alive && it.isNotEmpty() }
     }
 
