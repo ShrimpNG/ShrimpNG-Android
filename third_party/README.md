@@ -124,3 +124,16 @@ for abi in arm64-v8a armeabi-v7a x86_64; do cp -f "$OUT/$abi/librynet.so" "V2ray
 With a nightly toolchain that has `rust-src` the script builds `std` itself (`-Zbuild-std`,
 immediate-abort panics) for a smaller library; the committed one is the stable build. Where such a
 nightly is installed, `RYNET_NIGHTLY=none` makes the script take the stable path.
+
+## Service icons (Rules → Простые)
+
+`V2rayNG/app/src/main/res/drawable/ic_svc_*.xml` are brand marks converted to vector drawables
+(arc flags split out, Android's path parser rejects the compact SVG form):
+
+- [Simple Icons](https://github.com/simple-icons/simple-icons) 16.38.1, CC0 1.0 — all but the
+  four below.
+- [Bootstrap Icons](https://github.com/twbs/icons) 1.13.2, MIT, Copyright (c) 2019-2024 The
+  Bootstrap Authors — `ic_svc_openai`, `ic_svc_linkedin`, `ic_svc_xbox`, `ic_svc_nintendo`
+  (Simple Icons dropped these brands).
+
+The marks themselves belong to their owners and are used only to name the service.

@@ -253,104 +253,49 @@
 
                 </com.google.android.material.card.MaterialCardView>
 
-                <!-- Countries: MD3 split button + speed-dial-style expressive pill list -->
-                <com.google.android.material.button.MaterialButtonToggleGroup
-                    android:id="@+id/split_countries"
-                    style="@style/Widget.Material3.MaterialButtonToggleGroup"
+                <!-- Countries and popular services: two chips in a row; the open one's list below
+                     them (RulesFragment.toggleQuickFilterList). A chip is "checked" while its list
+                     is open. -->
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/group_quick_filters"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="@dimen/padding_spacing_dp8"
-                    app:singleSelection="false">
+                    app:chipSpacingHorizontal="@dimen/padding_spacing_dp8"
+                    app:chipSpacingVertical="@dimen/padding_spacing_dp8">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_countries_label"
-                        style="@style/Widget.Material3Expressive.Button.TonalButton"
-                        android:layout_width="0dp"
-                        android:layout_height="48dp"
-                        android:layout_weight="1"
-                        android:checkable="false"
-                        android:gravity="start|center_vertical"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:paddingHorizontal="@dimen/padding_spacing_dp16"
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_countries"
+                        style="@style/Widget.ShrimpNG.Chip.QuickFilter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:text="@string/routing_simple_countries_summary_none"
-                        android:textAppearance="?attr/textAppearanceLabelLarge" />
+                        app:chipIcon="@drawable/ic_language_24dp" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_countries_expand"
-                        style="@style/Widget.Material3Expressive.Button.TonalButton"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:checkable="false"
-                        android:contentDescription="@string/routing_simple_expand_countries"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:minWidth="0dp"
-                        android:padding="0dp"
-                        app:icon="@drawable/ic_arrow_drop_down"
-                        app:iconGravity="textStart"
-                        app:iconPadding="0dp"
-                        app:iconSize="24dp" />
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_services"
+                        style="@style/Widget.ShrimpNG.Chip.QuickFilter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/routing_simple_services_summary_none"
+                        app:chipIcon="@drawable/ic_apps_24dp" />
 
-                </com.google.android.material.button.MaterialButtonToggleGroup>
+                </com.google.android.material.chip.ChipGroup>
 
-                <LinearLayout
+                <com.v2ray.ang.ui.widget.TileGrid
                     android:id="@+id/list_countries"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="@dimen/padding_spacing_dp16"
-                    android:orientation="vertical"
+                    android:layout_marginBottom="@dimen/padding_spacing_dp8"
                     android:visibility="gone"
                     tools:visibility="visible" />
 
-                <!-- Popular services: same split + animated pills pattern -->
-                <com.google.android.material.button.MaterialButtonToggleGroup
-                    android:id="@+id/split_services"
-                    style="@style/Widget.Material3.MaterialButtonToggleGroup"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="@dimen/padding_spacing_dp8"
-                    app:singleSelection="false">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_services_label"
-                        style="@style/Widget.Material3Expressive.Button.TonalButton"
-                        android:layout_width="0dp"
-                        android:layout_height="48dp"
-                        android:layout_weight="1"
-                        android:checkable="false"
-                        android:gravity="start|center_vertical"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:paddingHorizontal="@dimen/padding_spacing_dp16"
-                        android:text="@string/routing_simple_services_summary_none"
-                        android:textAppearance="?attr/textAppearanceLabelLarge" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_services_expand"
-                        style="@style/Widget.Material3Expressive.Button.TonalButton"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:checkable="false"
-                        android:contentDescription="@string/routing_simple_expand_services"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:minWidth="0dp"
-                        android:padding="0dp"
-                        app:icon="@drawable/ic_arrow_drop_down"
-                        app:iconGravity="textStart"
-                        app:iconPadding="0dp"
-                        app:iconSize="24dp" />
-
-                </com.google.android.material.button.MaterialButtonToggleGroup>
-
-                <LinearLayout
+                <com.v2ray.ang.ui.widget.TileGrid
                     android:id="@+id/list_services"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone"
-                    tools:visibility="visible" />
+                    android:layout_marginBottom="@dimen/padding_spacing_dp8"
+                    android:visibility="gone" />
 
                 <com.google.android.material.card.MaterialCardView
                     style="@style/Widget.ShrimpNG.CardView"

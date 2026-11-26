@@ -98,14 +98,6 @@ object AppConfig {
         Triple("Turkey", "🇹🇷", "TR"),
         Triple("Japan", "🇯🇵", "JP"),
     )
-    val ROUTING_QUICK_SERVICES = listOf(
-        "YOUTUBE" to "YouTube",
-        "TELEGRAM" to "Telegram",
-        "DISCORD" to "Discord",
-        "INSTAGRAM" to "Instagram",
-        "TWITTER" to "Twitter/X",
-        "FACEBOOK" to "Facebook",
-    )
     const val PREF_MUX_ENABLED = "pref_mux_enabled"
     const val PREF_MUX_CONCURRENCY = "pref_mux_concurrency"
     const val PREF_MUX_XUDP_CONCURRENCY = "pref_mux_xudp_concurrency"

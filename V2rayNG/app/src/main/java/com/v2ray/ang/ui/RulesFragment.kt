@@ -1,5 +1,12 @@
 package com.v2ray.ang.ui
 
+import java.util.Locale
+import com.v2ray.ang.databinding.ItemQuickFilterTileBinding
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.card.MaterialCardView
+import androidx.core.view.ViewCompat
+import androidx.annotation.DrawableRes
+import android.widget.TextView
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -374,8 +381,8 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         }
     }
 
-    /** tag ("geoip:RU"/"geosite:YOUTUBE") -> pill button, for O(1) sync. */
-    private val quickFilterPills = mutableMapOf<String, MaterialButton>()
+    /** tag ("geoip:RU"/"geosite:YOUTUBE") -> its tile, for O(1) sync. */
+    private val quickFilterPills = mutableMapOf<String, MaterialCardView>()
     private var isSyncingQuickChips = false
     private var countriesExpanded = false
     private var servicesExpanded = false
@@ -384,30 +391,65 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         binding.listCountries.removeAllViews()
         binding.listServices.removeAllViews()
         quickFilterPills.clear()
+        // Country names in the app's language (Locale knows them), not the list's English ones.
+        val language = resources.configuration.locales[0]
         AppConfig.ROUTING_QUICK_COUNTRIES.forEach { (name, flag, code) ->
-            addQuickFilterPill(binding.listCountries, "geoip:$code", "$flag $name")
+            val local = Locale("", code).getDisplayCountry(language).ifBlank { name }
+            addQuickFilterTile(binding.listCountries, "geoip:$code", local, flag = flag)
         }
-        AppConfig.ROUTING_QUICK_SERVICES.forEach { (code, name) ->
-            addQuickFilterPill(binding.listServices, "geosite:$code", name)
+        RoutingQuickServices.sections.forEach { section ->
+            addSectionTitle(binding.listServices, getString(section.title))
+            section.services.forEach { service ->
+                addQuickFilterTile(binding.listServices, "geosite:${service.code}", service.name, icon = service.icon)
+            }
         }
-        binding.btnCountriesLabel.setOnClickListener { toggleQuickFilterList(countries = true) }
-        binding.btnCountriesExpand.setOnClickListener { toggleQuickFilterList(countries = true) }
-        binding.btnServicesLabel.setOnClickListener { toggleQuickFilterList(countries = false) }
-        binding.btnServicesExpand.setOnClickListener { toggleQuickFilterList(countries = false) }
-        binding.splitCountries.clearChecked()
-        binding.splitServices.clearChecked()
+        binding.chipCountries.closeIconContentDescription = getString(R.string.routing_simple_expand_countries)
+        binding.chipServices.closeIconContentDescription = getString(R.string.routing_simple_expand_services)
+        binding.chipCountries.setOnClickListener { toggleQuickFilterList(countries = true) }
+        binding.chipCountries.setOnCloseIconClickListener { toggleQuickFilterList(countries = true) }
+        binding.chipServices.setOnClickListener { toggleQuickFilterList(countries = false) }
+        binding.chipServices.setOnCloseIconClickListener { toggleQuickFilterList(countries = false) }
         syncQuickChipsChecked()
         renderQuickFilterSummaries()
         applyQuickFilterExpandedState(animate = false)
     }
 
-    private fun addQuickFilterPill(list: ViewGroup, tag: String, label: String) {
-        val pill = LayoutInflater.from(ownerActivity)
-            .inflate(R.layout.item_quick_filter_pill, list, false) as MaterialButton
-        pill.text = label
+    private fun addSectionTitle(list: ViewGroup, title: String) {
+        val view = TextView(ownerActivity).apply {
+            text = title
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+            setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
+            val pad = resources.getDimensionPixelSize(R.dimen.padding_spacing_dp4)
+            setPadding(pad, if (list.childCount == 0) 0 else pad * 2, pad, 0)
+            setTag(R.id.tile_grid_full_row, true)
+            isFocusable = false
+        }
+        ViewCompat.setAccessibilityHeading(view, true)
+        list.addView(view)
+    }
+
+    private fun addQuickFilterTile(
+        list: ViewGroup,
+        tag: String,
+        label: String,
+        flag: String? = null,
+        @DrawableRes icon: Int = 0,
+    ) {
+        val tileBinding = ItemQuickFilterTileBinding.inflate(LayoutInflater.from(ownerActivity), list, false)
+        val pill = tileBinding.root
+        tileBinding.tvTileName.text = label
+        if (flag != null) {
+            tileBinding.tvTileFlag.text = flag
+            tileBinding.tvTileFlag.visibility = View.VISIBLE
+        } else if (icon != 0) {
+            tileBinding.ivTileIcon.setImageResource(icon)
+            tileBinding.ivTileIcon.visibility = View.VISIBLE
+        }
+        pill.contentDescription = label
         pill.isChecked = simpleDomains.contains(tag)
-        pill.addOnCheckedChangeListener { _, isChecked ->
-            if (isSyncingQuickChips) return@addOnCheckedChangeListener
+        pill.setOnClickListener { pill.toggle() }
+        pill.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingQuickChips) return@setOnCheckedChangeListener
             if (isChecked) {
                 if (!simpleDomains.contains(tag)) simpleDomains.add(tag)
             } else {
@@ -428,20 +470,18 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
             if (servicesExpanded) countriesExpanded = false
         }
         applyQuickFilterExpandedState(animate = true)
-        binding.splitCountries.clearChecked()
-        binding.splitServices.clearChecked()
     }
 
     private fun applyQuickFilterExpandedState(animate: Boolean) {
         setQuickFilterExpanded(
             list = binding.listCountries,
-            chevron = binding.btnCountriesExpand,
+            chip = binding.chipCountries,
             expanded = countriesExpanded,
             animate = animate,
         )
         setQuickFilterExpanded(
             list = binding.listServices,
-            chevron = binding.btnServicesExpand,
+            chip = binding.chipServices,
             expanded = servicesExpanded,
             animate = animate,
         )
@@ -449,15 +489,13 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
 
     private fun setQuickFilterExpanded(
         list: ViewGroup,
-        chevron: MaterialButton,
+        chip: Chip,
         expanded: Boolean,
         animate: Boolean,
     ) {
-        chevron.animate().cancel()
-        chevron.animate()
-            .rotation(if (expanded) 180f else 0f)
-            .setDuration(if (animate) 200L else 0L)
-            .start()
+        // A click has already flipped the chip's own checked state; set it from the list's.
+        chip.isChecked = expanded
+        chip.setCloseIconResource(if (expanded) R.drawable.ic_expand_less_24dp else R.drawable.ic_expand_more_24dp)
 
         if (!animate) {
             list.visibility = if (expanded) View.VISIBLE else View.GONE
@@ -490,7 +528,8 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
                     .translationY(0f)
                     .scaleX(1f)
                     .scaleY(1f)
-                    .setStartDelay(i * 35L)
+                    // A long list must not take seconds to arrive: the stagger stops after a row or four.
+                    .setStartDelay(minOf(i, 12) * 25L)
                     .setDuration(240L)
                     .setInterpolator(OvershootInterpolator(1.1f))
                     .start()
@@ -530,15 +569,13 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         val countryCount = AppConfig.ROUTING_QUICK_COUNTRIES.count { (_, _, code) ->
             simpleDomains.contains("geoip:$code")
         }
-        binding.btnCountriesLabel.text = if (countryCount == 0) {
+        binding.chipCountries.text = if (countryCount == 0) {
             getString(R.string.routing_simple_countries_summary_none)
         } else {
             resources.getQuantityString(R.plurals.routing_simple_countries_summary, countryCount, countryCount)
         }
-        val serviceCount = AppConfig.ROUTING_QUICK_SERVICES.count { (code, _) ->
-            simpleDomains.contains("geosite:$code")
-        }
-        binding.btnServicesLabel.text = if (serviceCount == 0) {
+        val serviceCount = RoutingQuickServices.all.count { simpleDomains.contains("geosite:${it.code}") }
+        binding.chipServices.text = if (serviceCount == 0) {
             getString(R.string.routing_simple_services_summary_none)
         } else {
             resources.getQuantityString(R.plurals.routing_simple_services_summary, serviceCount, serviceCount)

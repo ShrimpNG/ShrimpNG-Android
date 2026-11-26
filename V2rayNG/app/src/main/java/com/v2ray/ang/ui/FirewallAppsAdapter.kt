@@ -16,7 +16,6 @@ class FirewallAppsAdapter(
     private val statusOf: (packageName: String) -> AppFirewallStatus,
     private val isOutsideTunnel: (packageName: String) -> Boolean,
     private val onOpen: (AppInfo) -> Unit,
-    private val onQuickToggle: (AppInfo, AppFirewallStatus) -> Unit,
     private val onChooseStatus: (AppInfo) -> Unit,
     private val onSelectionChanged: (count: Int) -> Unit,
 ) : RecyclerView.Adapter<FirewallAppsAdapter.ViewHolder>() {
@@ -71,22 +70,12 @@ class FirewallAppsAdapter(
             binding.tvAppName.text = if (app.isSystemApp) "** ${app.appName}" else app.appName
             binding.tvAppPackage.text = app.packageName
             val status = statusOf(app.packageName)
-            binding.btnQuickStatus.text = statusLabel(status)
+            binding.chipStatus.text = statusLabel(status)
             applyStatusColors(status)
             binding.tvAppWarning.visibility =
                 if (isOutsideTunnel(app.packageName)) View.VISIBLE else View.GONE
             bindSelection(app)
-            binding.btnQuickStatus.setOnClickListener {
-                binding.statusSplitButton.clearChecked()
-                onQuickToggle(app, status)
-            }
-            binding.btnChooseStatus.setOnClickListener {
-                // MaterialButtonToggleGroup makes its children checkable even though this group
-                // is only used for split-button geometry. Clear that transient checked state so
-                // the arrow does not remain highlighted after the status dialog is dismissed.
-                binding.statusSplitButton.clearChecked()
-                onChooseStatus(app)
-            }
+            binding.chipStatus.setOnClickListener { onChooseStatus(app) }
             binding.root.setOnClickListener {
                 if (isSelectionMode) toggleSelection(app.packageName) else onOpen(app)
             }
@@ -102,7 +91,7 @@ class FirewallAppsAdapter(
             binding.ivAppIcon.visibility = if (selecting) View.INVISIBLE else View.VISIBLE
             binding.checkAppSelected.visibility = if (selecting) View.VISIBLE else View.INVISIBLE
             binding.checkAppSelected.isChecked = app.packageName in selected
-            binding.statusSplitButton.visibility = if (selecting) View.INVISIBLE else View.VISIBLE
+            binding.chipStatus.visibility = if (selecting) View.INVISIBLE else View.VISIBLE
         }
 
         private fun toggleSelection(packageName: String) {
@@ -121,27 +110,39 @@ class FirewallAppsAdapter(
         }
 
         private fun applyStatusColors(status: AppFirewallStatus) {
-            val (containerRes, contentRes) = when (status) {
-                AppFirewallStatus.ALLOW ->
-                    R.color.firewall_status_allow_container to R.color.firewall_status_allow_content
-                AppFirewallStatus.BLOCK ->
-                    R.color.firewall_status_block_container to R.color.firewall_status_block_content
-                AppFirewallStatus.WIFI_ONLY ->
-                    R.color.firewall_status_wifi_container to R.color.firewall_status_wifi_content
-                AppFirewallStatus.MOBILE_ONLY ->
-                    R.color.firewall_status_mobile_container to R.color.firewall_status_mobile_content
-                AppFirewallStatus.ISOLATE ->
-                    R.color.firewall_status_isolate_container to R.color.firewall_status_isolate_content
-                AppFirewallStatus.BYPASS_DIRECT ->
-                    R.color.firewall_status_bypass_container to R.color.firewall_status_bypass_content
+            val (containerRes, contentRes, iconRes) = when (status) {
+                AppFirewallStatus.ALLOW -> Triple(
+                    R.color.firewall_status_allow_container, R.color.firewall_status_allow_content,
+                    R.drawable.ic_firewall_allow_24dp,
+                )
+                AppFirewallStatus.BLOCK -> Triple(
+                    R.color.firewall_status_block_container, R.color.firewall_status_block_content,
+                    R.drawable.ic_firewall_block_24dp,
+                )
+                AppFirewallStatus.WIFI_ONLY -> Triple(
+                    R.color.firewall_status_wifi_container, R.color.firewall_status_wifi_content,
+                    R.drawable.ic_firewall_wifi_24dp,
+                )
+                AppFirewallStatus.MOBILE_ONLY -> Triple(
+                    R.color.firewall_status_mobile_container, R.color.firewall_status_mobile_content,
+                    R.drawable.ic_firewall_mobile_24dp,
+                )
+                AppFirewallStatus.ISOLATE -> Triple(
+                    R.color.firewall_status_isolate_container, R.color.firewall_status_isolate_content,
+                    R.drawable.ic_firewall_isolate_24dp,
+                )
+                AppFirewallStatus.BYPASS_DIRECT -> Triple(
+                    R.color.firewall_status_bypass_container, R.color.firewall_status_bypass_content,
+                    R.drawable.ic_firewall_bypass_24dp,
+                )
             }
             val context = binding.root.context
-            val background = ColorStateList.valueOf(ContextCompat.getColor(context, containerRes))
-            val content = ContextCompat.getColor(context, contentRes)
-            binding.btnQuickStatus.backgroundTintList = background
-            binding.btnChooseStatus.backgroundTintList = background
-            binding.btnQuickStatus.setTextColor(content)
-            binding.btnChooseStatus.iconTint = ColorStateList.valueOf(content)
+            val content = ColorStateList.valueOf(ContextCompat.getColor(context, contentRes))
+            binding.chipStatus.chipBackgroundColor =
+                ColorStateList.valueOf(ContextCompat.getColor(context, containerRes))
+            binding.chipStatus.setTextColor(content)
+            binding.chipStatus.setChipIconResource(iconRes)
+            binding.chipStatus.chipIconTint = content
         }
 
         private fun statusLabel(status: AppFirewallStatus): String {

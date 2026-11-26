@@ -78,43 +78,17 @@
 
     </LinearLayout>
 
-    <com.google.android.material.button.MaterialButtonToggleGroup
-        android:id="@+id/status_split_button"
-        style="@style/Widget.Material3.MaterialButtonToggleGroup"
+    <!-- The app's status in its colours; a tap opens all six (FirewallAppsFragment). -->
+    <com.google.android.material.chip.Chip
+        android:id="@+id/chip_status"
+        style="@style/Widget.Material3.Chip.Assist"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="@dimen/padding_spacing_dp8"
-        app:singleSelection="false">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_quick_status"
-            style="@style/Widget.Material3Expressive.Button.TonalButton"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:checkable="false"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:paddingHorizontal="@dimen/padding_spacing_dp12"
-            android:textAppearance="?attr/textAppearanceLabelLarge"
-            tools:text="Block" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_choose_status"
-            style="@style/Widget.Material3Expressive.Button.TonalButton"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:checkable="false"
-            android:contentDescription="@string/shrimp_more_options"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:padding="0dp"
-            app:icon="@drawable/ic_arrow_drop_down"
-            app:iconGravity="textStart"
-            app:iconPadding="0dp"
-            app:iconSize="20dp" />
-
-    </com.google.android.material.button.MaterialButtonToggleGroup>
+        android:textAppearance="?attr/textAppearanceLabelLarge"
+        app:chipIconSize="18dp"
+        app:chipMinTouchTargetSize="40dp"
+        app:chipStrokeWidth="0dp"
+        tools:text="Блок" />
 
 </LinearLayout>

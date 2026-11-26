@@ -400,6 +400,11 @@
         <item quantity="other">Сервисы · %d</item>
     </plurals>
     <string name="routing_simple_expand_countries">Показать страны</string>
+    <string name="routing_quick_group_ai">Нейросети</string>
+    <string name="routing_quick_group_social">Общение и соцсети</string>
+    <string name="routing_quick_group_media">Видео и музыка</string>
+    <string name="routing_quick_group_games">Игры</string>
+    <string name="routing_quick_group_work">Работа и разработка</string>
     <string name="routing_simple_expand_services">Показать популярные сервисы</string>
     <string name="routing_simple_manage_geofiles">Управлять гео-файлами</string>
     <string name="routing_simple_mode_info_proxy_all">Весь трафик идёт через прокси.</string>

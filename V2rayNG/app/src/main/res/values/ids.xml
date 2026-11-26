@@ -4,4 +4,6 @@
          listener that stops it, registered once per view. -->
     <item name="tag_refresh_spin" type="id" />
     <item name="tag_refresh_spin_listener" type="id" />
+    <!-- TileGrid: a child tagged with this spans the whole row. -->
+    <item name="tile_grid_full_row" type="id" />
 </resources>

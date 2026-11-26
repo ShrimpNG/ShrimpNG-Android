@@ -53,16 +53,6 @@ class FirewallAppsFragment : BaseFragment<FragmentFirewallAppsBinding>() {
                         .putExtra(FirewallAppDetailActivity.EXTRA_LABEL, app.appName)
                 )
             },
-            onQuickToggle = { app, current ->
-                setAppStatus(
-                    app.packageName,
-                    if (current == AppFirewallStatus.ALLOW) {
-                        AppFirewallStatus.BLOCK
-                    } else {
-                        AppFirewallStatus.ALLOW
-                    },
-                )
-            },
             onChooseStatus = ::showAppStatusDialog,
             onSelectionChanged = ::renderBulkActions,
         )

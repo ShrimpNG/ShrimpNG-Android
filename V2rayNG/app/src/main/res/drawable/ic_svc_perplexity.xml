@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- perplexity: Simple Icons (CC0 1.0). Brand marks belong to their owners. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M 22.3977 7.0896 h -2.3106 V .0676 l -7.5094 6.3542 V .1577 h -1.1554 v 6.1966 L 4.4904 0 v 7.0896 H 1.6023 v 10.3976 h 2.8882 V 24 l 6.932 -6.3591 v 6.2005 h 1.1554 v -6.0469 l 6.9318 6.1807 v -6.4879 h 2.8882 V 7.0896 z m -3.4657 -4.531 v 4.531 h -5.355 l 5.355 -4.531 z m -13.2862 .0676 4.8691 4.4634 H 5.6458 V 2.6262 z M 2.7576 16.332 V 8.245 h 7.8476 l -6.1149 6.1147 v 1.9723 H 2.7576 z m 2.8882 5.0404 v -3.8852 h .0001 v -2.6488 l 5.7763 -5.7764 v 7.0111 l -5.7764 5.2993 z m 12.7086 .0248 -5.7766 -5.1509 V 9.0618 l 5.7766 5.7766 v 6.5588 z m 2.8882 -5.0652 h -1.733 v -1.9723 L 13.3948 8.245 h 7.8478 v 8.087 z" />
+</vector>

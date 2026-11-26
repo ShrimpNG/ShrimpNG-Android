@@ -158,6 +158,23 @@
     </style>
 
     <!-- Info / support buttons beside the subscription card's traffic tile, matching it. -->
+    <!-- A button inside the subscription card's action pill (layout_sub_actions). -->
+    <style name="Widget.ShrimpNG.SubActionButton" parent="Widget.Material3Expressive.Button.IconButton.Standard">
+        <item name="android:layout_width">44dp</item>
+        <item name="android:layout_height">44dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:insetLeft">0dp</item>
+        <item name="android:insetRight">0dp</item>
+        <item name="android:padding">0dp</item>
+        <item name="iconGravity">textStart</item>
+        <item name="iconPadding">0dp</item>
+        <item name="iconSize">22dp</item>
+        <item name="iconTint">?attr/colorOnSurfaceVariant</item>
+    </style>
+
     <style name="Widget.ShrimpNG.TrafficRowButton" parent="Widget.Material3Expressive.Button.IconButton.Tonal">
         <item name="android:layout_width">48dp</item>
         <item name="android:layout_height">match_parent</item>
@@ -235,6 +252,21 @@
         <item name="android:layout_marginStart">@dimen/padding_spacing_dp16</item>
         <item name="android:textAppearance">?attr/textAppearanceBodyLarge</item>
         <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+
+    <!-- Rules → Простые: the countries / services chips. Outlined while closed, tonal while
+         their list is open (checked), no check mark; the chevron is the close icon. -->
+    <style name="Widget.ShrimpNG.Chip.QuickFilter" parent="Widget.Material3.Chip.Filter">
+        <item name="android:textAppearance">?attr/textAppearanceLabelLarge</item>
+        <item name="chipIconVisible">true</item>
+        <item name="chipIconSize">18dp</item>
+        <item name="chipIconTint">?attr/colorOnSurfaceVariant</item>
+        <item name="checkedIconVisible">false</item>
+        <item name="closeIconVisible">true</item>
+        <item name="closeIcon">@drawable/ic_expand_more_24dp</item>
+        <item name="closeIconSize">18dp</item>
+        <item name="closeIconTint">?attr/colorOnSurfaceVariant</item>
+        <item name="chipMinHeight">40dp</item>
     </style>
 
 </resources>

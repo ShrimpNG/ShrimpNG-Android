@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A country or service in Rules → Простые: a flag or an icon over the name; picked = filled,
+     with a check in the corner (RulesFragment.addQuickFilterTile). -->
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    style="@style/Widget.ShrimpNG.CardView"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:checkable="true"
+    android:clickable="true"
+    android:focusable="true"
+    app:cardBackgroundColor="@color/quick_filter_tile_bg"
+    app:checkedIcon="@drawable/ic_check_circle_20dp"
+    app:checkedIconGravity="TOP_END"
+    app:checkedIconMargin="6dp"
+    app:checkedIconSize="20dp"
+    app:checkedIconTint="?attr/colorOnSecondaryContainer"
+    app:rippleColor="?attr/colorControlHighlight">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:minHeight="92dp"
+        android:orientation="vertical"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="@dimen/padding_spacing_dp12">
+
+        <TextView
+            android:id="@+id/tv_tile_flag"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:gravity="center"
+            android:importantForAccessibility="no"
+            android:includeFontPadding="false"
+            android:textSize="28sp"
+            android:visibility="gone"
+            tools:text="🇷🇺"
+            tools:visibility="visible" />
+
+        <ImageView
+            android:id="@+id/iv_tile_icon"
+            android:layout_width="28dp"
+            android:layout_height="32dp"
+            android:importantForAccessibility="no"
+            android:paddingVertical="2dp"
+            android:visibility="gone"
+            app:tint="?attr/colorOnSurface" />
+
+        <TextView
+            android:id="@+id/tv_tile_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="2"
+            android:textAppearance="?attr/textAppearanceLabelLarge"
+            android:textColor="?attr/colorOnSurface"
+            app:autoSizeMaxTextSize="14sp"
+            app:autoSizeMinTextSize="11sp"
+            app:autoSizeTextType="uniform"
+            tools:text="Россия" />
+
+    </LinearLayout>
+
+</com.google.android.material.card.MaterialCardView>

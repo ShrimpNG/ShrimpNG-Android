@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- twitch: Simple Icons (CC0 1.0). Brand marks belong to their owners. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M 11.571 4.714 h 1.715 v 5.143 H 11.57 z m 4.715 0 H 18 v 5.143 h -1.714 z M 6 0 L 1.714 4.286 v 15.428 h 5.143 V 24 l 4.286 -4.286 h 3.428 L 22.286 12 V 0 z m 14.571 11.143 l -3.428 3.428 h -3.429 l -3 3 v -3 H 6.857 V 1.714 h 13.714 Z" />
+</vector>

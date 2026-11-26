@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- linkedin: Bootstrap Icons (MIT). Brand marks belong to their owners. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M 0 1.146 C 0 .513 .526 0 1.175 0 h 13.65 C 15.474 0 16 .513 16 1.146 v 13.708 c 0 .633 -.526 1.146 -1.175 1.146 H 1.175 C .526 16 0 15.487 0 14.854 z m 4.943 12.248 V 6.169 H 2.542 v 7.225 z m -1.2 -8.212 c .837 0 1.358 -.554 1.358 -1.248 -.015 -.709 -.52 -1.248 -1.342 -1.248 S 2.4 3.226 2.4 3.934 c 0 .694 .521 1.248 1.327 1.248 z m 4.908 8.212 V 9.359 c 0 -.216 .016 -.432 .08 -.586 .173 -.431 .568 -.878 1.232 -.878 .869 0 1.216 .662 1.216 1.634 v 3.865 h 2.401 V 9.25 c 0 -2.22 -1.184 -3.252 -2.764 -3.252 -1.274 0 -1.845 .7 -2.165 1.193 v .025 h -.016 l .016 -.025 V 6.169 h -2.4 c .03 .678 0 7.225 0 7.225 z" />
+</vector>
