@@ -395,18 +395,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * @param subId The subscription ID to sort servers for.
      */
     private fun sortByTestResultsForSub(subId: String) {
-        data class ServerDelay(var guid: String, var testDelayMillis: Long)
-
-        val serverDelays = mutableListOf<ServerDelay>()
-        val serverListToSort = MmkvManager.decodeServerList(subId)
-
-        serverListToSort.forEach { key ->
-            val delay = MmkvManager.decodeServerAffiliationInfo(key)?.testDelayMillis ?: 0L
-            serverDelays.add(ServerDelay(key, if (delay <= 0L) 999999 else delay))
-        }
-        serverDelays.sortBy { it.testDelayMillis }
-
-        val sortedServerList = serverDelays.map { it.guid }.toMutableList()
+        // Within each category: headers are never pinged, so sorting the whole list by delay
+        // sent all of them to the bottom, under servers that belonged to other categories.
+        val sortedServerList = Utils.sortWithinCategories(
+            MmkvManager.decodeServerList(subId),
+            isHeader = { guid -> Utils.isPlaceholderServerAddress(MmkvManager.decodeServerConfig(guid)?.server) },
+            key = { guid ->
+                val delay = MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L
+                if (delay <= 0L) 999999 else delay
+            },
+        ).toMutableList()
 
         // Save the sorted list for this subscription
         MmkvManager.encodeServerList(sortedServerList, subId)

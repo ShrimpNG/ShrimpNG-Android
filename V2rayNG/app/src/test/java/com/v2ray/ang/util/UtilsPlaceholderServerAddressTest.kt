@@ -3,6 +3,7 @@ package com.v2ray.ang.util
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,5 +70,32 @@ class UtilsPlaceholderServerAddressTest {
         val list = listOf(profile("0.0.0.0"), profile("0.0.0.0"), profile("0.0.0.0"))
 
         assertArrayEquals(intArrayOf(0, 0, 0), Utils.categoryMemberCounts(list))
+    }
+
+    @Test
+    fun categoryMemberCounts_headerOnPort444ShowsNoCount() {
+        // Port 444 marks a header to show without a count; it still ends the category above.
+        val list = listOf(
+            profile("127.0.0.1").apply { serverPort = "443" }, profile("a.example"),
+            profile("127.0.0.1").apply { serverPort = "444" }, profile("b.example"), profile("c.example"),
+            profile("127.0.0.1").apply { serverPort = "443" }, profile("d.example"),
+        )
+
+        assertArrayEquals(intArrayOf(1, 0, 0, 0, 0, 1, 0), Utils.categoryMemberCounts(list))
+    }
+
+    @Test
+    fun sortWithinCategories_keepsHeadersInPlace() {
+        // Ping-sorting the user's list used to send every header (never pinged, so "slowest")
+        // to the bottom. Each run between headers is sorted on its own instead.
+        val list = listOf("b:300", "a:100", "#Основные", "d:900", "c:200", "e:0", "#Экзотика", "f:50")
+
+        val sorted = Utils.sortWithinCategories(
+            list,
+            isHeader = { it.startsWith("#") },
+            key = { it.substringAfter(':').toLong().let { ms -> if (ms <= 0) Long.MAX_VALUE else ms } },
+        )
+
+        assertEquals(listOf("a:100", "b:300", "#Основные", "c:200", "d:900", "e:0", "#Экзотика", "f:50"), sorted)
     }
 }

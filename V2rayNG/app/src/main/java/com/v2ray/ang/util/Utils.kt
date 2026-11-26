@@ -235,18 +235,51 @@ object Utils {
      * For each category header in [profiles] (a placeholder, see [isPlaceholderServerAddress]),
      * the number of real servers after it up to the next header or the end of its subscription;
      * 0 for every other entry. [profiles] must be in the provider's order.
+     *
+     * A header on port [UNCOUNTED_HEADER_PORT] gets 0 as well: the provider marks it that way
+     * when the line is a title or a note to show as is, with no count beside it. It still ends
+     * the category before it.
      */
     fun categoryMemberCounts(profiles: List<ProfileItem>): IntArray {
         val counts = IntArray(profiles.size)
         var header = -1
         profiles.forEachIndexed { index, profile ->
             when {
-                isPlaceholderServerAddress(profile.server) -> header = index
+                isPlaceholderServerAddress(profile.server) ->
+                    header = if (profile.serverPort?.trim() == UNCOUNTED_HEADER_PORT) -1 else index
                 header >= 0 && profile.subscriptionId == profiles[header].subscriptionId -> counts[header]++
                 else -> header = -1
             }
         }
         return counts
+    }
+
+    /** See [categoryMemberCounts]. ShrimpNG's own convention for panels, not one from INCY. */
+    private const val UNCOUNTED_HEADER_PORT = "444"
+
+    /**
+     * [items] sorted by [key] inside each category, every header left where it is: the runs
+     * between headers are sorted on their own. A sort by ping thus never moves one category's
+     * servers under another, and never piles the headers — which are never pinged — up at the
+     * end. Stable: equal keys keep the provider's order.
+     */
+    fun <T> sortWithinCategories(items: List<T>, isHeader: (T) -> Boolean, key: (T) -> Long): List<T> {
+        val result = ArrayList<T>(items.size)
+        val run = ArrayList<T>()
+        fun flush() {
+            result += run.sortedBy(key)
+            run.clear()
+        }
+        for (item in items) {
+            if (isHeader(item)) {
+                flush()
+                result += item
+            } else {
+                run += item
+            }
+        }
+        flush()
+        return result
     }
 
     /**
