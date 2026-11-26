@@ -743,7 +743,7 @@
     <string name="chain_role_entry">chain entry</string>
     <string name="chain_role_exit">exit</string>
     <string name="chain_hub_entry">Entry through %1$s</string>
-    <string name="chain_hub_path">%1$s → %2$s</string>
+    <string name="chain_hub_exit">→ %1$s</string>
     <string name="chain_off">Turn the chain off</string>
     <string name="chain_skip_same">Chain not used: the selected server is the entry itself</string>
     <string name="chain_skip_exit_protocol">Chain not used: %1$s cannot go through another server</string>

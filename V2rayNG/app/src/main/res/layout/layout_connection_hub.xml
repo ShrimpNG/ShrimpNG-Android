@@ -83,30 +83,59 @@
                 android:textAppearance="?attr/textAppearanceBodyMedium"
                 android:textColor="?attr/colorOnSurfaceVariant" />
 
-            <!-- The chain, in place of the hint under the status (HomeFragment.bindChainChip). -->
-            <com.google.android.material.chip.Chip
+            <!-- The chain, in place of the hint under the status (HomeFragment.bindChainChip).
+                 Built like an M3 assist chip (8dp corners, 18dp icons, 8dp gaps), but not a Chip:
+                 a long path takes two lines, which a Chip cannot. Up to 320dp wide in all. -->
+            <LinearLayout
                 android:id="@+id/chip_chain"
-                style="@style/Widget.Material3.Chip.Assist"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/padding_spacing_dp4"
-                android:ellipsize="end"
-                android:maxWidth="320dp"
-                android:singleLine="true"
-                android:textAppearance="?attr/textAppearanceBodyMedium"
-                android:textColor="?attr/colorOnSurface"
+                android:background="@drawable/bg_chain_chip"
+                android:baselineAligned="false"
+                android:gravity="center_vertical"
+                android:minHeight="32dp"
+                android:orientation="horizontal"
+                android:paddingStart="8dp"
+                android:paddingVertical="6dp"
                 android:visibility="gone"
-                app:chipBackgroundColor="?attr/colorSurfaceContainerHighest"
-                app:chipIcon="@drawable/ic_link_24dp"
-                app:chipIconSize="18dp"
-                app:chipIconTint="?attr/colorOnSurfaceVariant"
-                app:chipMinHeight="32dp"
-                app:chipStrokeWidth="0dp"
-                app:closeIconTint="?attr/colorOnSurfaceVariant"
-                app:closeIconVisible="true"
-                app:ensureMinTouchTargetSize="false"
-                tools:text="Вход через 🇳🇱 Нидерланды"
-                tools:visibility="visible" />
+                tools:visibility="visible">
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_link_24dp"
+                    app:tint="?attr/colorOnSurfaceVariant" />
+
+                <com.v2ray.ang.ui.widget.ChainPathText
+                    android:id="@+id/tv_chain_path"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:ellipsize="end"
+                    android:gravity="center_horizontal"
+                    android:maxLines="2"
+                    android:maxWidth="252dp"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurface"
+                    tools:text="Вход через 🇳🇱 Нидерланды" />
+
+                <ImageButton
+                    android:id="@+id/btn_chain_off"
+                    android:layout_width="34dp"
+                    android:layout_height="32dp"
+                    android:layout_marginTop="-6dp"
+                    android:layout_marginBottom="-6dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/chain_off"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="7dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_close_24dp"
+                    app:tint="?attr/colorOnSurfaceVariant" />
+
+            </LinearLayout>
 
         </LinearLayout>
 

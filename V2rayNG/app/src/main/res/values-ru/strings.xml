@@ -744,7 +744,7 @@
     <string name="chain_role_entry">вход цепочки</string>
     <string name="chain_role_exit">выход</string>
     <string name="chain_hub_entry">Вход через %1$s</string>
-    <string name="chain_hub_path">%1$s → %2$s</string>
+    <string name="chain_hub_exit">→ %1$s</string>
     <string name="chain_off">Выключить цепочку</string>
     <string name="chain_skip_same">Цепочка не используется: выбран сам сервер входа</string>
     <string name="chain_skip_exit_protocol">Цепочка не используется: %1$s нельзя пустить через другой сервер</string>

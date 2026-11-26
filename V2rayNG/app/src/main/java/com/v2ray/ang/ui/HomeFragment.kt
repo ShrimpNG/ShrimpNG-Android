@@ -111,13 +111,10 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         binding.paneSide?.let { endAtMiddle(it) }
         if (savedInstanceState == null) playEntrance()
 
-        binding.connectionHub.chipChain.apply {
-            closeIconContentDescription = getString(R.string.chain_off)
-            setOnCloseIconClickListener {
-                ChainManager.clear()
-                afterChainChanged()
-            }
-            setOnClickListener { scrollToChainEntry() }
+        binding.connectionHub.chipChain.setOnClickListener { scrollToChainEntry() }
+        binding.connectionHub.btnChainOff.setOnClickListener {
+            ChainManager.clear()
+            afterChainChanged()
         }
         binding.connectionHub.btnConnection.apply {
             setFillColor(com.google.android.material.color.MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimaryContainer))
@@ -335,10 +332,10 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         val selected = MmkvManager.getSelectServer()
         val exit = selected?.let { MmkvManager.decodeServerConfig(it) }
         val running = mainViewModel.isRunning.value == true
-        hub.chipChain.text = if (running && exit != null && ChainManager.takes(exit)) {
-            getString(R.string.chain_hub_path, entryName, exit.remarks.trim())
+        if (running && exit != null && ChainManager.takes(exit)) {
+            hub.tvChainPath.showPath(entryName, getString(R.string.chain_hub_exit, exit.remarks.trim()))
         } else {
-            getString(R.string.chain_hub_entry, entryName)
+            hub.tvChainPath.showLine(getString(R.string.chain_hub_entry, entryName))
         }
         hub.chipChain.visibility = View.VISIBLE
         hub.tvConnectionDetail.visibility = View.GONE
