@@ -15,6 +15,14 @@ class SubscriptionCardAdapter : RecyclerView.Adapter<SubscriptionCardAdapter.Vie
 
     private var binder: ((LayoutSubscriptionCardBinding) -> Unit)? = null
 
+    init {
+        // The list under it animates its rows by stable id, and a ConcatAdapter does that only
+        // when every part it joins has stable ids. One card, so one id.
+        setHasStableIds(true)
+    }
+
+    override fun getItemId(position: Int) = 0L
+
     /** Rebinds the card with the given [binder], which should set every field it cares about
      *  (this adapter has no memory of previous state between calls). */
     fun bind(binder: (LayoutSubscriptionCardBinding) -> Unit) {

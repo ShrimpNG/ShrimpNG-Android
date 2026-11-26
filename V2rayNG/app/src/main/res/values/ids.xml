@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- View tags of a spinning refresh icon (RefreshSpin): its animator, and the detach
+         listener that stops it, registered once per view. -->
+    <item name="tag_refresh_spin" type="id" />
+    <item name="tag_refresh_spin_listener" type="id" />
+</resources>

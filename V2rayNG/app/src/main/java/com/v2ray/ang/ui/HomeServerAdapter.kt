@@ -22,6 +22,8 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.HapticFeedbackConstantsCompat
+import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.v2ray.ang.AppConfig
@@ -37,6 +39,7 @@ import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.FavoritesManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.databinding.ItemHomeServerPlaceholderBinding
+import com.v2ray.ang.ui.widget.ExpressiveScale
 import com.v2ray.ang.util.Utils
 import kotlin.math.abs
 
@@ -44,6 +47,10 @@ import kotlin.math.abs
  * Plain (non-DiffUtil) adapter: ping results and the selected server are read live from
  * MmkvManager at bind time and aren't part of [ServersCache]'s own equality, so a diff would
  * miss those changes. Callers re-submit the full list on every refresh.
+ *
+ * Rows still move, appear and fade out with the list's item animations: the adapter has stable
+ * ids, and with those RecyclerView animates even a full notifyDataSetChanged — sorting, starring,
+ * deleting and a subscription refresh all come out as rows travelling to their new places.
  */
 class HomeServerAdapter(
     private val listener: MainAdapterListener,
@@ -52,6 +59,18 @@ class HomeServerAdapter(
     private companion object {
         const val VIEW_TYPE_SERVER = 0
         const val VIEW_TYPE_PLACEHOLDER = 1
+
+        /** Redraw only the selection outline, fading it, instead of rebinding the row. */
+        const val PAYLOAD_SELECTION = "selection"
+        const val SELECTION_FADE_MS = 220L
+
+        /** How far a tapped card sinks before it springs back, and how long it stays down. */
+        const val PRESS_SCALE = 0.96f
+        const val PRESS_HOLD_MS = 90L
+
+        /** The star's hop when it is toggled. */
+        const val STAR_HOP_SCALE = 1.3f
+        const val STAR_HOP_MS = 110L
 
         /** A regional-indicator flag emoji at the start of a name, with the space after it. */
         val LEADING_FLAG = Regex("^\\s*[\\x{1F1E6}-\\x{1F1FF}]{2}\\s*")
@@ -82,6 +101,39 @@ class HomeServerAdapter(
     }
 
     private var data: List<ServersCache> = emptyList()
+
+    /**
+     * Each row's id, by identity rather than guid: a subscription refresh deletes every profile
+     * and writes the replacements under new guids, so a guid-based id would make the whole list
+     * fade out and back in on every refresh. The identity is the one favourites already use
+     * (subscription + name), which survives a refresh; [ids] keeps one number per identity for
+     * as long as it stays in the list.
+     */
+    private var rowIds: LongArray = LongArray(0)
+    private var ids: Map<String, Long> = emptyMap()
+    private var nextId = 1L
+
+    init {
+        setHasStableIds(true)
+    }
+
+    override fun getItemId(position: Int) = rowIds[position]
+
+    private fun assignIds(rows: List<ServersCache>) {
+        val seen = HashMap<String, Int>()
+        val next = HashMap<String, Long>(rows.size)
+        rowIds = LongArray(rows.size) { i ->
+            // The same name twice in one subscription: number the repeats, ids must be unique.
+            val base = FavoritesManager.keyOf(rows[i].profile)
+            val n = (seen[base] ?: 0) + 1
+            seen[base] = n
+            val key = if (n == 1) base else "$base\u0000$n"
+            val id = ids[key] ?: nextId++
+            next[key] = id
+            id
+        }
+        ids = next
+    }
 
     /** Guids currently queued for or undergoing a measurement; they show a spinner, not a number. */
     private var testing: Set<String> = emptySet()
@@ -137,7 +189,16 @@ class HomeServerAdapter(
     @SuppressLint("NotifyDataSetChanged")
     fun submitList(newData: List<ServersCache>) {
         data = newData
+        assignIds(newData)
         notifyDataSetChanged()
+    }
+
+    /** The outline moves from one row to the other, fading, with no other row redrawn. */
+    fun notifySelectionChanged(oldGuid: String?, newGuid: String) {
+        listOfNotNull(oldGuid, newGuid).distinct().forEach { guid ->
+            val index = data.indexOfFirst { it.guid == guid }
+            if (index >= 0) notifyItemChanged(index, PAYLOAD_SELECTION)
+        }
     }
 
     fun getItemAt(position: Int): ServersCache? = data.getOrNull(position)
@@ -167,6 +228,14 @@ class HomeServerAdapter(
         when (holder) {
             is ViewHolder -> holder.bind(data[position], position)
             is PlaceholderViewHolder -> holder.bind(data[position])
+        }
+    }
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (holder is ViewHolder && payloads.isNotEmpty() && payloads.all { it == PAYLOAD_SELECTION }) {
+            holder.bindSelection(data[position].guid, animate = true)
+        } else {
+            onBindViewHolder(holder, position)
         }
     }
 
@@ -306,18 +375,7 @@ class HomeServerAdapter(
             val delay = MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L
             bindPing(guid, if (isTesting) 0L else delay)
 
-            val isSelected = guid == MmkvManager.getSelectServer()
-            restingStrokeWidth = if (isSelected) {
-                context.resources.getDimensionPixelSize(R.dimen.subscription_card_active_stroke)
-            } else {
-                0
-            }
-            binding.cardRoot.strokeWidth = restingStrokeWidth
-            if (isSelected) {
-                // Resolve the theme attribute at runtime (not the static @color resource) so
-                // this respects Dynamic Color, matching SubscriptionRowAdapter's active outline.
-                binding.cardRoot.strokeColor = com.google.android.material.color.MaterialColors.getColor(binding.root, androidx.appcompat.R.attr.colorPrimary)
-            }
+            bindSelection(guid, animate = false)
 
             binding.viewHoldProgress.apply {
                 cornerRadiusPx = binding.cardRoot.radius
@@ -393,7 +451,11 @@ class HomeServerAdapter(
                     // showing because the user asked for it, and the tap most likely means "never
                     // mind" — selecting a server behind a control they just opened would surprise.
                     binding.cardRoot.translationX != 0f -> closeReveal(animate = true)
-                    else -> listener.onSelectServer(guid)
+                    else -> {
+                        sink()
+                        ViewCompat.performHapticFeedback(it, HapticFeedbackConstantsCompat.CLOCK_TICK)
+                        listener.onSelectServer(guid)
+                    }
                 }
             }
 
@@ -417,9 +479,74 @@ class HomeServerAdapter(
             binding.btnFavorite.setIconResource(
                 if (isFavorite) R.drawable.ic_star_filled_24dp else R.drawable.ic_star_outline_24dp
             )
-            binding.btnFavorite.setOnClickListener {
-                FavoritesManager.toggle(profile)
+            binding.btnFavorite.setOnClickListener { star ->
+                val nowFavorite = FavoritesManager.toggle(profile)
+                // The icon flips now; the list catches up a beat later (see onToggleFavorite),
+                // so the hop is seen before the row sets off for its new place.
+                binding.btnFavorite.setIconResource(
+                    if (nowFavorite) R.drawable.ic_star_filled_24dp else R.drawable.ic_star_outline_24dp
+                )
+                ViewCompat.performHapticFeedback(
+                    star,
+                    if (nowFavorite) HapticFeedbackConstantsCompat.TOGGLE_ON else HapticFeedbackConstantsCompat.TOGGLE_OFF,
+                )
+                hop()
                 listener.onToggleFavorite(profile)
+            }
+        }
+
+        private val cardScale = ExpressiveScale(binding.cardRoot)
+        private val starScale = ExpressiveScale(binding.btnFavorite)
+
+        /** A tapped card sinks a little and springs back. */
+        private fun sink() {
+            if (!ValueAnimator.areAnimatorsEnabled()) return
+            cardScale.animateTo(PRESS_SCALE)
+            binding.cardRoot.postDelayed({ cardScale.animateTo(1f) }, PRESS_HOLD_MS)
+        }
+
+        private fun hop() {
+            if (!ValueAnimator.areAnimatorsEnabled()) return
+            starScale.animateTo(STAR_HOP_SCALE)
+            binding.btnFavorite.postDelayed({ starScale.animateTo(1f) }, STAR_HOP_MS)
+        }
+
+        private var selectionAnimator: ValueAnimator? = null
+
+        /**
+         * The selected server's outline. When it moves to another row it fades out here and in
+         * there at full width: growing a 2 dp stroke from nothing steps a pixel at a time.
+         */
+        fun bindSelection(guid: String, animate: Boolean) {
+            val card = binding.cardRoot
+            selectionAnimator?.cancel()
+            val isSelected = guid == MmkvManager.getSelectServer()
+            val activeWidth = card.resources.getDimensionPixelSize(R.dimen.subscription_card_active_stroke)
+            // Resolve the theme attribute at runtime (not the static @color resource) so this
+            // respects Dynamic Color, matching SubscriptionRowAdapter's active outline.
+            val primary = com.google.android.material.color.MaterialColors.getColor(binding.root, androidx.appcompat.R.attr.colorPrimary)
+            val clear = ColorUtils.setAlphaComponent(primary, 0)
+            val wasShown = card.strokeWidth > 0
+            restingStrokeWidth = if (isSelected) activeWidth else 0
+            // The hold ring has the outline while it is drawn; it hands back restingStrokeWidth.
+            val holding = holdTick != null || binding.viewHoldProgress.progress > 0f
+            if (!animate || holding || wasShown == isSelected || !ValueAnimator.areAnimatorsEnabled()) {
+                if (!holding) card.strokeWidth = restingStrokeWidth
+                card.strokeColor = primary
+                return
+            }
+            card.strokeWidth = activeWidth
+            selectionAnimator = ValueAnimator.ofArgb(if (isSelected) clear else primary, if (isSelected) primary else clear).apply {
+                duration = SELECTION_FADE_MS
+                addUpdateListener { card.strokeColor = it.animatedValue as Int }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        card.strokeWidth = restingStrokeWidth
+                        card.strokeColor = primary
+                        if (selectionAnimator === animation) selectionAnimator = null
+                    }
+                })
+                start()
             }
         }
 

@@ -7,6 +7,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.HapticFeedbackConstantsCompat
+import androidx.core.view.ViewCompat
 import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
@@ -55,6 +57,7 @@ class SubscriptionsFragment : BaseFragment<FragmentSubscriptionsBinding>() {
         binding.recyclerSubscriptions.layoutManager = LinearLayoutManager(requireContext())
         binding.recyclerSubscriptions.adapter = adapter
         attachDragReorder()
+        mainViewModel.refreshingSubscriptions.observe(viewLifecycleOwner) { adapter.setRefreshing(it) }
 
         binding.btnEmptyAdd.setOnClickListener { AddKeyBottomSheet().show(childFragmentManager, "AddKeyBottomSheet") }
         binding.fabAddSubscription.setOnClickListener { AddKeyBottomSheet().show(childFragmentManager, "AddKeyBottomSheet") }
@@ -115,16 +118,25 @@ class SubscriptionsFragment : BaseFragment<FragmentSubscriptionsBinding>() {
 
     private fun refreshSubscription(subId: String) {
         val subItem = MmkvManager.decodeSubscription(subId) ?: return
+        if (!mainViewModel.beginSubscriptionRefresh(subId)) return
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                AngConfigManager.updateConfigViaSub(SubscriptionCache(subId, subItem))
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    AngConfigManager.updateConfigViaSub(SubscriptionCache(subId, subItem))
+                }
+            } finally {
+                mainViewModel.endSubscriptionRefresh(subId)
             }
             when {
                 result.successCount > 0 -> {
+                    ViewCompat.performHapticFeedback(binding.root, HapticFeedbackConstantsCompat.CONFIRM)
                     ownerActivity.toastSuccess(getString(R.string.title_update_config_count, result.configCount))
                     if (subId == mainViewModel.subscriptionId) mainViewModel.reloadServerList()
                 }
-                result.failureCount > 0 -> ownerActivity.toastError(R.string.toast_failure)
+                result.failureCount > 0 -> {
+                    ViewCompat.performHapticFeedback(binding.root, HapticFeedbackConstantsCompat.REJECT)
+                    ownerActivity.toastError(R.string.toast_failure)
+                }
             }
             refreshData()
         }

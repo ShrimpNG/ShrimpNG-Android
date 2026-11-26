@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.LinearInterpolator
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.view.ViewCompat
@@ -75,6 +76,7 @@ class MainActivity : HelperBaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) playSplashExit()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // Below Android 15 the system still paints the theme's status bar colour over the top;
         // Главное has no toolbar to match it, so let the screen's background show instead.
@@ -120,6 +122,29 @@ class MainActivity : HelperBaseActivity() {
 
         checkAndRequestPermission(PermissionType.POST_NOTIFICATIONS) {}
         if (savedInstanceState == null) showWhatsNew()
+    }
+
+    /**
+     * Android 12+ hands the launch splash over instead of cutting it: the icon grows and fades
+     * while the splash clears, over Главное assembling itself underneath (HomeFragment's
+     * entrance). Older versions have no system splash to hand over.
+     */
+    private fun playSplashExit() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !ValueAnimator.areAnimatorsEnabled()) return
+        splashScreen.setOnExitAnimationListener { splash ->
+            // Short and cleared early (a linear fade, not an accelerating one, which would keep
+            // the splash nearly opaque for most of its run): Главное's entrance plays underneath
+            // and should be seen through it, not after it.
+            (tabFragments[R.id.nav_home] as? HomeFragment)?.replayEntrance()
+            splash.iconView?.animate()
+                ?.scaleX(SPLASH_ICON_SCALE)?.scaleY(SPLASH_ICON_SCALE)?.alpha(0f)
+                ?.setDuration(SPLASH_EXIT_MS)?.setInterpolator(ExpressiveMotion.emphasizedAccelerate(this))?.start()
+            splash.animate().alpha(0f)
+                .setDuration(SPLASH_EXIT_MS)
+                .setInterpolator(LinearInterpolator())
+                .withEndAction { splash.remove() }
+                .start()
+        }
     }
 
     /** Once, on the first start after an update installed from the Updates screen or in the background. */
@@ -381,5 +406,9 @@ class MainActivity : HelperBaseActivity() {
     companion object {
         private const val KEY_ACTIVE_TAB = "active_tab"
         private val NAV_TAB_IDS = listOf(R.id.nav_home, R.id.nav_subscriptions, R.id.nav_rules, R.id.nav_settings)
+
+        /** How much the splash icon grows on its way out, and how long the splash takes to go. */
+        private const val SPLASH_ICON_SCALE = 1.4f
+        private const val SPLASH_EXIT_MS = 250L
     }
 }

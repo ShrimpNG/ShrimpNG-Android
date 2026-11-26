@@ -11,6 +11,7 @@ import com.v2ray.ang.databinding.ItemSubscriptionRowBinding
 import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.helper.ItemTouchHelperAdapter
+import com.v2ray.ang.ui.widget.RefreshSpin
 
 /**
  * Row for the Подписки tab: manage subscriptions (refresh, edit/share/remove via the overflow,
@@ -31,6 +32,18 @@ class SubscriptionRowAdapter(
 
     private var data: MutableList<SubscriptionCache> = mutableListOf()
 
+    /** Subscriptions being refreshed; their refresh buttons turn (see [RefreshSpin]). */
+    private var refreshing: Set<String> = emptySet()
+
+    /** Restate only the rows whose spinning changed, without rebinding them. */
+    fun setRefreshing(subIds: Set<String>) {
+        val changed = (refreshing - subIds) + (subIds - refreshing)
+        refreshing = subIds
+        data.forEachIndexed { index, item ->
+            if (item.guid in changed) notifyItemChanged(index, PAYLOAD_REFRESHING)
+        }
+    }
+
     @SuppressLint("NotifyDataSetChanged")
     fun submitList(newData: List<SubscriptionCache>) {
         data = newData.toMutableList()
@@ -50,6 +63,14 @@ class SubscriptionRowAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         holder.bind(data[position])
+    }
+
+    override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.isNotEmpty() && payloads.all { it == PAYLOAD_REFRESHING }) {
+            holder.bindRefreshing(data[position].guid)
+        } else {
+            onBindViewHolder(holder, position)
+        }
     }
 
     override fun onItemMove(fromPosition: Int, toPosition: Int): Boolean {
@@ -93,6 +114,7 @@ class SubscriptionRowAdapter(
 
             binding.btnRefresh.visibility = if (subItem.url.isNotBlank()) View.VISIBLE else View.GONE
             binding.btnRefresh.setOnClickListener { listener.onRefresh(subId) }
+            bindRefreshing(subId)
             binding.btnMore.setOnClickListener { listener.onMore(subId) }
 
             binding.btnDragHandle.setOnTouchListener { _, event ->
@@ -102,5 +124,13 @@ class SubscriptionRowAdapter(
                 false
             }
         }
+
+        fun bindRefreshing(subId: String) {
+            RefreshSpin.set(binding.btnRefresh, subId in refreshing)
+        }
+    }
+
+    private companion object {
+        const val PAYLOAD_REFRESHING = "refreshing"
     }
 }

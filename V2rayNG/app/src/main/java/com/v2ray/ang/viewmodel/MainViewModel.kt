@@ -56,6 +56,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Subscriptions being refreshed from a button right now. Held here rather than in a fragment
+     * so both places with a refresh button — the card on Главное and the row on Подписки — spin
+     * for the same request and neither can start a second one for it. Main thread only.
+     */
+    val refreshingSubscriptions by lazy { MutableLiveData<Set<String>>(emptySet()) }
+
+    /** @return false when [subId] is already being refreshed, and the caller should do nothing. */
+    fun beginSubscriptionRefresh(subId: String): Boolean {
+        val current = refreshingSubscriptions.value.orEmpty()
+        if (subId in current) return false
+        refreshingSubscriptions.value = current + subId
+        return true
+    }
+
+    fun endSubscriptionRefresh(subId: String) {
+        refreshingSubscriptions.value = refreshingSubscriptions.value.orEmpty() - subId
+    }
+
+    /**
      * Refer to the official documentation for [registerReceiver](https://developer.android.com/reference/androidx/core/content/ContextCompat#registerReceiver(android.content.Context,android.content.BroadcastReceiver,android.content.IntentFilter,int):
      * `registerReceiver(Context, BroadcastReceiver, IntentFilter, int)`.
      */

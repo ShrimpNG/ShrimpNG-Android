@@ -1,8 +1,12 @@
 package com.v2ray.ang.ui
 
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
+import androidx.core.view.HapticFeedbackConstantsCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.doOnLayout
 import androidx.core.view.updateLayoutParams
 import com.google.android.material.color.MaterialColors
@@ -34,12 +38,15 @@ import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.ConnectionTimer
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
+import com.v2ray.ang.ui.widget.ExpressiveMotion
+import com.v2ray.ang.ui.widget.RefreshSpin
 import com.v2ray.ang.util.SubscriptionExpiry
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.viewmodel.MainViewModel
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -82,20 +89,40 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         binding.recyclerServers.adapter = if (binding.subscriptionCard != null) {
             serverAdapter
         } else {
-            androidx.recyclerview.widget.ConcatAdapter(subscriptionCardAdapter, serverAdapter)
+            // Isolated ids: the rows animate by stable id (see HomeServerAdapter), and a
+            // ConcatAdapter only passes ids through when told how to keep the two parts apart.
+            androidx.recyclerview.widget.ConcatAdapter(
+                androidx.recyclerview.widget.ConcatAdapter.Config.Builder()
+                    .setStableIdMode(androidx.recyclerview.widget.ConcatAdapter.Config.StableIdMode.ISOLATED_STABLE_IDS)
+                    .build(),
+                subscriptionCardAdapter, serverAdapter,
+            )
+        }
+        binding.recyclerServers.itemAnimator = androidx.recyclerview.widget.DefaultItemAnimator().apply {
+            // A little slower than the defaults (120/120/250 ms): a row has a long way to travel
+            // when a sort or a star sends it across the list.
+            moveDuration = ExpressiveMotion.duration(requireContext())
+            removeDuration = ROW_FADE_MS
+            addDuration = ROW_FADE_MS
         }
         binding.paneSide?.let { endAtMiddle(it) }
+        if (savedInstanceState == null) playEntrance()
 
         binding.connectionHub.btnConnection.apply {
             setFillColor(com.google.android.material.color.MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimaryContainer))
             setIconTint(com.google.android.material.color.MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnPrimaryContainer))
             setOnClickListener {
+                connectTappedAt = SystemClock.elapsedRealtime()
                 applyRunningState(isLoading = true, isRunning = false)
                 ownerActivity.connectOrDisconnect()
             }
         }
 
-        mainViewModel.isRunning.observe(viewLifecycleOwner) { isRunning -> applyRunningState(false, isRunning == true) }
+        mainViewModel.isRunning.observe(viewLifecycleOwner) { isRunning ->
+            feelRunningChange(isRunning == true)
+            applyRunningState(false, isRunning == true)
+        }
+        mainViewModel.refreshingSubscriptions.observe(viewLifecycleOwner) { bindRefreshing() }
         mainViewModel.testingGuids.observe(viewLifecycleOwner) { serverAdapter.setTestingGuids(it) }
         mainViewModel.updateListAction.observe(viewLifecycleOwner) { position ->
             // A single measurement result redraws its own row. Rebuilding the whole list, as this
@@ -156,7 +183,99 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
     override fun onDestroyView() {
         clearTransientUi()
         timerHandler.removeCallbacks(timerTick)
+        boundCard = null
         super.onDestroyView()
+    }
+
+    /** When connect was last tapped here, so only the answer to that tap buzzes (see below). */
+    private var connectTappedAt = 0L
+    private var lastRunning: Boolean? = null
+
+    /**
+     * A buzz when the connection comes up or goes down after a tap on connect. Only then: the
+     * state also changes from the notification, a tile or Tasker, and the phone buzzing in the
+     * hand for something done elsewhere would be odd. The window is long because the first
+     * connect waits on the system's VPN consent dialog.
+     */
+    private fun feelRunningChange(isRunning: Boolean) {
+        val changed = lastRunning != null && lastRunning != isRunning
+        lastRunning = isRunning
+        if (!changed || SystemClock.elapsedRealtime() - connectTappedAt > CONNECT_FEEDBACK_WINDOW_MS) return
+        connectTappedAt = 0L
+        ViewCompat.performHapticFeedback(
+            binding.connectionHub.btnConnection,
+            if (isRunning) HapticFeedbackConstantsCompat.CONFIRM else HapticFeedbackConstantsCompat.TOGGLE_OFF,
+        )
+    }
+
+    /**
+     * On a fresh start the screen assembles itself instead of appearing whole: the connect
+     * button, then the subscription chips, then the list's rows one after another, each rising
+     * a little into place. Runs once per launch (not on rotation or a theme change) and not at
+     * all with animations turned off in the system.
+     */
+    private fun playEntrance() {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+        entranceArmed = true
+        runEntrance()
+    }
+
+    /** This launch assembles the screen, and the splash has not yet asked to see it again. */
+    private var entranceArmed = false
+
+    /**
+     * Called as the system splash starts to leave (Android 12+). Android hands the splash over
+     * a good while after the first frame, so the entrance that started on that frame has already
+     * played out unseen beneath it; it plays again now that it can be seen. Where Android shows
+     * no splash this is never called, and the first run is the one seen.
+     */
+    fun replayEntrance() {
+        if (!entranceArmed || view == null) return
+        entranceArmed = false
+        runEntrance()
+        binding.recyclerServers.scheduleLayoutAnimation()
+        binding.recyclerServers.invalidate()
+    }
+
+    private fun runEntrance() {
+        val context = requireContext()
+        val rise = ENTRANCE_RISE_DP * resources.displayMetrics.density
+        val decelerate = ExpressiveMotion.emphasizedDecelerate(context)
+        val parts = listOfNotNull(
+            binding.connectionHub.root,
+            binding.subscriptionCard?.root,
+            binding.scrollSubscriptionChips,
+            binding.layoutEmpty,
+        )
+        parts.forEach {
+            it.alpha = 0f
+            it.translationY = rise
+        }
+        parts.forEachIndexed { i, part ->
+            part.animate().alpha(1f).translationY(0f)
+                .setStartDelay(i * ENTRANCE_STAGGER_MS)
+                .setDuration(ENTRANCE_MS)
+                .setInterpolator(decelerate)
+                .start()
+        }
+        // The rows: a layout animation runs on the list's next layout (or the next draw, once
+        // scheduled) over the rows on screen, staggered, then is dropped so it never repeats.
+        val row = android.view.animation.AnimationSet(true).apply {
+            addAnimation(android.view.animation.AlphaAnimation(0f, 1f))
+            addAnimation(android.view.animation.TranslateAnimation(0f, 0f, rise, 0f))
+            duration = ENTRANCE_MS
+            interpolator = android.view.animation.Interpolator { decelerate.getInterpolation(it) }
+            startOffset = parts.size * ENTRANCE_STAGGER_MS
+        }
+        val list = binding.recyclerServers
+        list.layoutAnimation = android.view.animation.LayoutAnimationController(row, 0.1f)
+        list.layoutAnimationListener = object : android.view.animation.Animation.AnimationListener {
+            override fun onAnimationStart(animation: android.view.animation.Animation?) = Unit
+            override fun onAnimationRepeat(animation: android.view.animation.Animation?) = Unit
+            override fun onAnimationEnd(animation: android.view.animation.Animation?) {
+                list.layoutAnimation = null
+            }
+        }
     }
 
     private fun applyRunningState(isLoading: Boolean, isRunning: Boolean) {
@@ -300,6 +419,8 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
     }
 
     private fun bindSubscriptionCardView(card: com.v2ray.ang.databinding.LayoutSubscriptionCardBinding, subItem: SubscriptionItem) {
+        boundCard = card
+        bindRefreshing()
         card.tvSubTitle.text = subItem.remarks.ifBlank { getString(R.string.shrimp_home_title) }
 
         val hasUrl = !subItem.url.isBlank()
@@ -512,14 +633,31 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
     private fun refreshActiveSubscription() {
         val subId = mainViewModel.subscriptionId
         val subItem = MmkvManager.decodeSubscription(subId) ?: return
+        if (!mainViewModel.beginSubscriptionRefresh(subId)) return
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                AngConfigManager.updateConfigViaSub(SubscriptionCache(subId, subItem))
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    AngConfigManager.updateConfigViaSub(SubscriptionCache(subId, subItem))
+                }
+            } finally {
+                mainViewModel.endSubscriptionRefresh(subId)
             }
             handleUpdateResult(result)
             mainViewModel.reloadServerList()
         }
     }
+
+    /** The card's refresh button turns while its subscription is being refreshed. */
+    private fun bindRefreshing() {
+        val card = boundCard ?: return
+        RefreshSpin.set(card.btnSubRefresh, mainViewModel.subscriptionId in mainViewModel.refreshingSubscriptions.value.orEmpty())
+    }
+
+    /**
+     * The card view last bound. Spinning is set on it directly: rebinding the card through its
+     * adapter would cross-fade it, and the icon with it, every time a refresh starts or ends.
+     */
+    private var boundCard: com.v2ray.ang.databinding.LayoutSubscriptionCardBinding? = null
 
     private fun openActiveSubscriptionLink() {
         val subItem = MmkvManager.decodeSubscription(mainViewModel.subscriptionId) ?: return
@@ -544,9 +682,13 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
     private fun handleUpdateResult(result: SubscriptionUpdateResult) {
         when {
             result.successCount > 0 -> {
+                view?.let { ViewCompat.performHapticFeedback(it, HapticFeedbackConstantsCompat.CONFIRM) }
                 ownerActivity.toastSuccess(getString(R.string.title_update_config_count, result.configCount))
             }
-            result.failureCount > 0 -> ownerActivity.toastError(R.string.toast_failure)
+            result.failureCount > 0 -> {
+                view?.let { ViewCompat.performHapticFeedback(it, HapticFeedbackConstantsCompat.REJECT) }
+                ownerActivity.toastError(R.string.toast_failure)
+            }
             result.skipCount > 0 -> ownerActivity.toast(R.string.title_sub_setting)
         }
     }
@@ -574,7 +716,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
             if (mainViewModel.isRunning.value == true) {
                 ownerActivity.restartV2Ray()
             }
-            serverAdapter.notifyDataSetChanged()
+            serverAdapter.notifySelectionChanged(selected, guid)
         }
     }
 
@@ -652,12 +794,29 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
 
         override fun onPingServer(guid: String) = mainViewModel.testSingleServerRealPing(guid)
         override fun onToggleFavorite(profile: ProfileItem) {
-            // Rebuild rather than redraw the one row: starring moves the server to the top.
-            mainViewModel.updateCache()
-            refreshServerList()
+            // Rebuild rather than redraw the one row: starring moves the server to the top. A beat
+            // later than the tap, so the star's hop is seen before the row sets off.
+            viewLifecycleOwner.lifecycleScope.launch {
+                if (ValueAnimator.areAnimatorsEnabled()) delay(STAR_SETTLE_MS)
+                mainViewModel.updateCache()
+                refreshServerList()
+            }
         }
         override fun onCopyJson(guid: String) = shareFullContent(guid)
         override fun onCopyLink(guid: String) = share2Clipboard(guid)
+    }
+
+    private companion object {
+        const val ROW_FADE_MS = 180L
+        const val STAR_SETTLE_MS = 220L
+
+        /** How long after a tap on connect a change of state still counts as its answer. */
+        const val CONNECT_FEEDBACK_WINDOW_MS = 60_000L
+
+        /** Launch: how far things rise into place, and the gap between one and the next. */
+        const val ENTRANCE_RISE_DP = 32f
+        const val ENTRANCE_STAGGER_MS = 60L
+        const val ENTRANCE_MS = 500L
     }
 
     /**

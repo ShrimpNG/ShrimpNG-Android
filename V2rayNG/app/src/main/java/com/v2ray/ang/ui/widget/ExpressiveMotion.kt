@@ -1,8 +1,10 @@
 package com.v2ray.ang.ui.widget
 
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.view.View
+import android.view.animation.PathInterpolator
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import com.google.android.material.motion.MotionUtils
@@ -24,6 +26,18 @@ object ExpressiveMotion {
     fun duration(context: Context): Long = MotionUtils.resolveThemeDuration(
         context, MaterialR.attr.motionDurationMedium2, 300,
     ).toLong()
+
+    /** For things arriving on screen: fast start, long gentle landing. */
+    fun emphasizedDecelerate(context: Context): TimeInterpolator = MotionUtils.resolveThemeInterpolator(
+        context, MaterialR.attr.motionEasingEmphasizedDecelerateInterpolator,
+        PathInterpolator(0.05f, 0.7f, 0.1f, 1f),
+    )
+
+    /** For things leaving the screen for good. */
+    fun emphasizedAccelerate(context: Context): TimeInterpolator = MotionUtils.resolveThemeInterpolator(
+        context, MaterialR.attr.motionEasingEmphasizedAccelerateInterpolator,
+        PathInterpolator(0.3f, 0f, 0.8f, 0.15f),
+    )
 }
 
 /** Retarget running springs rather than restarting a timed animation on every gesture event. */
