@@ -29,8 +29,11 @@ object RootLanSharing {
      * belongs to one process, and this runs in the VPN service's, where nothing else asks for
      * root in VPN mode — the settings screen probes in the UI process, the start path only for
      * root mode. Gated on the cache, sharing in VPN mode never started at all.
+     *
+     * @param intoVpnTun the connection runs on ryNet: route the clients into the VPN's own
+     *   interface (RootProxyManager.startClientSharing).
      */
-    fun startClientSharing(context: Context): Boolean {
+    fun startClientSharing(context: Context, intoVpnTun: Boolean = false): Boolean {
         if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_ROOT_LAN_SHARING)) return true
         if (lanShareJob != null) return false
 
@@ -43,7 +46,7 @@ object RootLanSharing {
                 return@launch
             }
             if (!isActive) return@launch
-            RootProxyManager.startClientSharing(context)
+            RootProxyManager.startClientSharing(context, intoVpnTun)
         }
 
         return true

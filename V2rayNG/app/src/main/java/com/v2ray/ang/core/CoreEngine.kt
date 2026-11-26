@@ -3,7 +3,6 @@ package com.v2ray.ang.core
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.EConfigType
-import com.v2ray.ang.handler.FirewallManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.LogUtil
@@ -14,8 +13,12 @@ import com.v2ray.ang.util.LogUtil
  *
  * - proxy-only and root modes: ryNet's local proxy has no UDP and no login;
  * - WireGuard and Hysteria 1, which ryNet does not speak;
- * - the browser dialer, the firewall, the connection log and hotspot sharing, all built on
- *   Xray's process callback or its SOCKS inbound.
+ * - the browser dialer.
+ *
+ * The firewall and the connection log run on either: ryNet asks for the owner of a connection
+ * itself and hands over its host too (CoreVpnService.ownerPackage). Hotspot sharing routes the
+ * tethered clients straight into ryNet's tun instead of into Xray's SOCKS inbound
+ * (RootProxyManager.startClientSharing).
  *
  * A config ryNet turns down, or a ryNet start that fails, moves that server to Xray for the
  * rest of the process's life ([reject]) rather than failing the connection.
@@ -58,9 +61,6 @@ object CoreEngine {
         profile.configType == EConfigType.WIREGUARD -> "WireGuard"
         profile.configType == EConfigType.HYSTERIA -> "Hysteria 1"
         !profile.browserDialerMode.isNullOrEmpty() -> "browser dialer"
-        SettingsManager.isFirewallEffective() -> "firewall"
-        FirewallManager.isLogEnabled() -> "connection log"
-        MmkvManager.decodeSettingsBool(AppConfig.PREF_ROOT_LAN_SHARING) -> "hotspot sharing"
         rejected?.first == guid -> "turned down earlier: ${rejected?.second}"
         !RynetCore.isAvailable -> "no ryNet library for this device"
         else -> null

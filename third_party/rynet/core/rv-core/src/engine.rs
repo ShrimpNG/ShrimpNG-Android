@@ -152,7 +152,10 @@ pub struct Options {
     pub background: bool,
 }
 
-pub type Owner = std::sync::Arc<dyn Fn(bool, SocketAddr, SocketAddr) -> Option<String> + Send + Sync>;
+/// Who owns a connection: (tcp, source, destination, host). The host is the name the connection
+/// is routed by (fake-DNS name or sniffed SNI/Host), when there is one. ShrimpNG patch: the
+/// host lets the Android side keep a per-app connection journal.
+pub type Owner = std::sync::Arc<dyn Fn(bool, SocketAddr, SocketAddr, Option<&str>) -> Option<String> + Send + Sync>;
 
 pub type Failing = std::sync::Arc<dyn Fn() + Send + Sync>;
 
@@ -1399,16 +1402,16 @@ impl Engine {
         self.tcp_from(local, None, dst).await
     }
 
-    fn process(&self, tcp: bool, src: Option<SocketAddr>, dst: SocketAddr) -> Option<String> {
-        self.process_when(quiet(), tcp, src, dst)
+    fn process(&self, tcp: bool, src: Option<SocketAddr>, dst: SocketAddr, host: Option<&str>) -> Option<String> {
+        self.process_when(quiet(), tcp, src, dst, host)
     }
 
-    fn process_when(&self, quiet: bool, tcp: bool, src: Option<SocketAddr>, dst: SocketAddr) -> Option<String> {
+    fn process_when(&self, quiet: bool, tcp: bool, src: Option<SocketAddr>, dst: SocketAddr, host: Option<&str>) -> Option<String> {
         let (owner, src) = (self.owner.as_ref()?, src?);
         if quiet && !self.owner_routes {
             return None;
         }
-        owner(tcp, src, dst)
+        owner(tcp, src, dst, host)
     }
 
     fn udp_process(&self, src: Option<SocketAddr>, dst: SocketAddr) -> Option<String> {
@@ -1419,7 +1422,8 @@ impl Engine {
         {
             return p.clone();
         }
-        let p = self.process(false, src, dst);
+        let host = self.is_fake(dst.ip()).then(|| crate::dns::fake::name_for(dst.ip())).flatten();
+        let p = self.process(false, src, dst, host.as_deref());
         let mut owners = self.udp_owners.borrow_mut();
         if owners.len() >= self.udp_owners_sweep.get() {
             owners.retain(|_, (_, at)| now - *at < UDP_OWNER_TTL);
@@ -1461,7 +1465,7 @@ impl Engine {
             return Err(Error::Io(io::Error::other(format!("fakedns: unknown address {dst}"))));
         }
         let domain = fake_name.or(sniffed.domain);
-        let process = self.process(true, src, dst);
+        let process = self.process(true, src, dst, domain.as_deref());
         let ctx = RouteCtx {
             domain: domain.as_deref(),
             ip: (!fake).then(|| dst.ip()),
@@ -2843,7 +2847,7 @@ mod tests {
 
     #[test]
     fn udp_owner_cache_stays_cheap_and_bounded() {
-        let owner: Owner = std::sync::Arc::new(|_, _, _| Some("app".into()));
+        let owner: Owner = std::sync::Arc::new(|_, _, _, _| Some("app".into()));
         let opts = Options {
             user_rules: String::new(),
             routing: RoutingMode::Global,
@@ -3062,19 +3066,19 @@ mod tests {
     fn owner_lookup_only_for_rules_while_quiet() {
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let c = calls.clone();
-        let owner: Owner = std::sync::Arc::new(move |_, _, _| {
+        let owner: Owner = std::sync::Arc::new(move |_, _, _, _| {
             c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Some("app".into())
         });
         let opts = Options { routing: RoutingMode::Global, owner: Some(owner), log_apps: true, ..Default::default() };
         let e = Engine::new(&profile(), &GeoData::default(), None, &opts).unwrap();
         let (src, dst) = ("10.0.0.2:5000".parse().unwrap(), "1.1.1.1:443".parse().unwrap());
-        assert_eq!(e.process_when(false, true, Some(src), dst).as_deref(), Some("app"));
-        assert_eq!(e.process_when(true, true, Some(src), dst), None, "экран выключен: владелец только ради лога не ищется");
+        assert_eq!(e.process_when(false, true, Some(src), dst, None).as_deref(), Some("app"));
+        assert_eq!(e.process_when(true, true, Some(src), dst, None), None, "экран выключен: владелец только ради лога не ищется");
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         let rules = Options { user_rules: "PROCESS-NAME,app,DIRECT".into(), routing: RoutingMode::Custom, ..opts };
         let e = Engine::new(&profile(), &GeoData::default(), None, &rules).unwrap();
-        assert_eq!(e.process_when(true, true, Some(src), dst).as_deref(), Some("app"), "правилам по приложениям владелец нужен всегда");
+        assert_eq!(e.process_when(true, true, Some(src), dst, None).as_deref(), Some("app"), "правилам по приложениям владелец нужен всегда");
     }
 
     #[test]
@@ -4724,7 +4728,7 @@ mod tests {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let (port, accepted) = fake_vless(std::rc::Rc::new(std::cell::Cell::new(true))).await;
-                let owner: Owner = std::sync::Arc::new(|_, _, _| Some("torrent".into()));
+                let owner: Owner = std::sync::Arc::new(|_, _, _, _| Some("torrent".into()));
                 let opts = Options { routing: RoutingMode::Smart, owner: Some(owner), log_apps: true, ..Default::default() };
                 let e = Engine::new(&local_vless(&[port], Value::Null), &GeoData::default(), None, &opts).unwrap();
                 let dst = SocketAddr::from(([127, 0, 0, 1], closed_port()));
@@ -4758,7 +4762,7 @@ mod tests {
 
     #[test]
     fn own_connection_to_own_server_is_a_loop() {
-        let owner: Owner = std::sync::Arc::new(|_, _, _| None);
+        let owner: Owner = std::sync::Arc::new(|_, _, _, _| None);
         let opts = Options { routing: RoutingMode::Global, owner: Some(owner), log_apps: true, ..Default::default() };
         let e = Engine::new(&profile(), &GeoData::default(), None, &opts).unwrap();
         let own = std::env::current_exe().unwrap().file_name().unwrap().to_str().unwrap().to_string();

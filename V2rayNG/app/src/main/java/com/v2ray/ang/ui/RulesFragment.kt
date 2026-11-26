@@ -27,6 +27,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.contracts.BaseAdapterListener
+import com.v2ray.ang.core.CoreEngine
 import com.v2ray.ang.databinding.FragmentRulesBinding
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastError
@@ -639,9 +640,14 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
     }
 
     private fun confirmEnableFirewall() {
+        // On ryNet nothing about the connection changes: the core finds the app behind a
+        // connection itself. The other message is about Xray, which first has to move off the
+        // hev tunnel to see apps.
+        val onRynet = CoreEngine.preferred() == CoreEngine.Kind.RYNET &&
+            SettingsManager.isVpnMode() && !SettingsManager.isRootMode()
         MaterialAlertDialogBuilder(ownerActivity)
             .setTitle(R.string.shrimp_firewall_enable_title)
-            .setMessage(R.string.shrimp_firewall_enable_message)
+            .setMessage(if (onRynet) R.string.shrimp_firewall_enable_message_rynet else R.string.shrimp_firewall_enable_message)
             .setPositiveButton(R.string.shrimp_firewall_enable_confirm) { _, _ ->
                 FirewallManager.enable()
                 SettingsChangeManager.makeRestartService()

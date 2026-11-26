@@ -49,7 +49,7 @@ fn process_of(inode: u64) -> Option<String> {
 }
 
 pub fn owner() -> rv_core::engine::Owner {
-    std::sync::Arc::new(|tcp, src, _dst| inode_of(tcp, src).and_then(process_of))
+    std::sync::Arc::new(|tcp, src, _dst, _host| inode_of(tcp, src).and_then(process_of))
 }
 
 #[cfg(test)]

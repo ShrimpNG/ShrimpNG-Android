@@ -3,6 +3,7 @@ package com.v2ray.ang.root
 import android.content.Context
 import android.os.Process
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.core.RynetCore
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.root.RootProxyManager.TABLE
@@ -86,19 +87,52 @@ object RootProxyManager {
      * mode). Runs a dedicated client tun2socks into the in-process core's SOCKS inbound
      * and forwards tethered clients into it, WITHOUT capturing the device's own traffic
      * (that keeps flowing through the VpnService). Requires root.
+     *
+     * With [intoVpnTun] (the connection runs on ryNet, which has no SOCKS inbound) the clients
+     * are routed into the VPN's own interface instead, and the core's tun stack serves them like
+     * the device's apps: it takes packets from any source address and answers each to its sender.
      */
-    fun startClientSharing(context: Context): Boolean {
+    fun startClientSharing(context: Context, intoVpnTun: Boolean = false): Boolean {
         teardown(context)
-        val script = buildTun2socksSetup(context, captureDeviceTraffic = false, forceLanShare = true)
-            ?: return false
+        val script = if (intoVpnTun) {
+            buildVpnTunSharing(context)
+        } else {
+            buildTun2socksSetup(context, captureDeviceTraffic = false, forceLanShare = true) ?: return false
+        }
         val result = RootShell.runScript(context, "setup_rules.sh", script)
         if (!result.success) {
             LogUtil.e(AppConfig.TAG, "RootProxyManager: client sharing setup failed:\n${result.output}")
             teardown(context)
             return false
         }
-        LogUtil.i(AppConfig.TAG, "RootProxyManager: LAN client sharing installed")
+        LogUtil.i(AppConfig.TAG, "RootProxyManager: LAN client sharing installed" + if (intoVpnTun) " (VPN interface)" else "")
         return true
+    }
+
+    /**
+     * Hotspot sharing into the VPN's own interface, for a connection on ryNet. The interface is
+     * found by ryNet's tun address; while an interface rebuild has the old one still up beside
+     * the new, the newer (listed last) is the one the core is moving to.
+     */
+    private fun buildVpnTunSharing(context: Context): String {
+        val runDir = File(context.filesDir, AppConfig.ROOT_RUNTIME_DIR).apply { mkdirs() }
+        val oomGuardPid = File(runDir, "oomguard.pid").absolutePath
+        val corePid = Process.myPid()
+        val ipv6 = MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED)
+        return buildString {
+            appendLine("set -e")
+            appendLine("IFACE=\$(ip -o -4 addr show | grep -F ' inet ${RynetCore.TUN_V4}/' | tail -n 1 | awk '{print \$2}')")
+            appendLine("[ -n \"\$IFACE\" ] || { echo 'VPN interface not found'; exit 1; }")
+            // Keep the core's process away from the low-memory killer while it serves the
+            // hotspot, as the hev variant does.
+            appendLine("nohup sh -c 'while true; do echo ${AppConfig.ROOT_OOM_SCORE} > /proc/$corePid/oom_score_adj 2>/dev/null; sleep 5; done' >/dev/null 2>&1 &")
+            appendLine("echo \$! > '$oomGuardPid'")
+            // Answers to the clients come out of the tun with Internet source addresses.
+            appendLine("echo 0 > /proc/sys/net/ipv4/conf/\$IFACE/rp_filter 2>/dev/null || true")
+            appendLine("echo 0 > /proc/sys/net/ipv4/conf/all/rp_filter 2>/dev/null || true")
+            appendLine("ip route replace default dev \$IFACE table $TABLE")
+            append(buildLanShareSetup(captureDeviceTraffic = false, ipv6 = ipv6, tun = "\$IFACE", vpnTun = true))
+        }
     }
 
     /** Remove all rules and stop helper processes. Safe to call repeatedly. */
@@ -365,8 +399,19 @@ object RootProxyManager {
      * Best-effort: wrapped in `set +e` so a failure here never breaks the working proxy.
      * Mirrors Magic_V2Ray's hotspot rules (FORWARD accept, DNS DNAT, source-based policy
      * routing for private client ranges, MSS clamp).
+     *
+     * @param tun the interface tethered clients are routed into: hev's [TUN], or, for VPN-mode
+     *   sharing on ryNet, a shell reference to the VPN's own interface ([vpnTun]).
+     * @param vpnTun [tun] is the VpnService's interface: it already has its addresses (none are
+     *   added) and its own MTU, so MSS is clamped to the path MTU inside [AppConfig.ROOT_FWD_CHAIN]
+     *   rather than by a FORWARD rule naming the interface, which teardown could not name later.
      */
-    private fun buildLanShareSetup(captureDeviceTraffic: Boolean, ipv6: Boolean): String {
+    private fun buildLanShareSetup(
+        captureDeviceTraffic: Boolean,
+        ipv6: Boolean,
+        tun: String = TUN,
+        vpnTun: Boolean = false,
+    ): String {
         val fwd = AppConfig.ROOT_FWD_CHAIN
         val dnsChain = AppConfig.ROOT_DNS_CHAIN
         val v6fwd = AppConfig.ROOT_V6_FWD_CHAIN
@@ -380,30 +425,39 @@ object RootProxyManager {
         val lanCidrs = listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
         return buildString {
             appendLine("set +e")
+            // Wait for the xtables lock rather than fail: sharing is set up right as the VPN
+            // interface appears, when netd is rewriting its own rules under that lock.
+            appendLine("iptables() { command iptables -w 5 \"\$@\"; }")
+            appendLine("ip6tables() { command ip6tables -w 5 \"\$@\"; }")
             appendLine("echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true")
             // forward traffic to/from the tun
             appendLine("iptables -N $fwd 2>/dev/null || true")
             appendLine("iptables -F $fwd")
-            appendLine("iptables -A $fwd -i $TUN -j ACCEPT")
-            appendLine("iptables -A $fwd -o $TUN -j ACCEPT")
+            if (vpnTun) {
+                appendLine("iptables -A $fwd -o $tun -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu")
+            }
+            appendLine("iptables -A $fwd -i $tun -j ACCEPT")
+            appendLine("iptables -A $fwd -o $tun -j ACCEPT")
             appendLine("iptables -D FORWARD -j $fwd 2>/dev/null || true")
             appendLine("iptables -I FORWARD -j $fwd")
-            // clamp MSS to avoid TLS fragmentation overhead through the tunnel
-            appendLine("iptables -t mangle -D FORWARD -o $TUN -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1350 2>/dev/null || true")
-            appendLine("iptables -t mangle -A FORWARD -o $TUN -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1350")
+            if (!vpnTun) {
+                // clamp MSS to avoid TLS fragmentation overhead through the tunnel
+                appendLine("iptables -t mangle -D FORWARD -o $tun -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1350 2>/dev/null || true")
+                appendLine("iptables -t mangle -A FORWARD -o $tun -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1350")
+            }
             // hijack tethered clients' DNS into a dedicated chain so it resolves through the
             // tunnel; the chain keeps teardown independent of the resolver IP
             appendLine("iptables -t nat -N $dnsChain 2>/dev/null || true")
             appendLine("iptables -t nat -F $dnsChain")
             lanCidrs.forEach {
-                appendLine("iptables -t nat -A $dnsChain ! -i $TUN -d $it -p udp --dport 53 -j DNAT --to $dns")
+                appendLine("iptables -t nat -A $dnsChain ! -i $tun -d $it -p udp --dport 53 -j DNAT --to $dns")
             }
             appendLine("iptables -t nat -D PREROUTING -j $dnsChain 2>/dev/null || true")
             appendLine("iptables -t nat -A PREROUTING -j $dnsChain")
             // policy routing: return-path via main, LAN direct, the rest via the tun table
             appendLine("ip rule add iif lo goto 6000 pref 5000 2>/dev/null || true")
-            appendLine("ip rule add iif $TUN lookup main suppress_prefixlength 0 pref 5010 2>/dev/null || true")
-            appendLine("ip rule add iif $TUN goto 6000 pref 5020 2>/dev/null || true")
+            appendLine("ip rule add iif $tun lookup main suppress_prefixlength 0 pref 5010 2>/dev/null || true")
+            appendLine("ip rule add iif $tun goto 6000 pref 5020 2>/dev/null || true")
             appendLine("ip rule add to 10.0.0.0/8 lookup main pref 5025 2>/dev/null || true")
             appendLine("ip rule add to 172.16.0.0/12 lookup main pref 5026 2>/dev/null || true")
             appendLine("ip rule add to 192.168.0.0/16 lookup main pref 5027 2>/dev/null || true")
@@ -425,23 +479,24 @@ object RootProxyManager {
                 // When the device itself isn't capturing v6 (VPN-mode sharing) the tun table
                 // has no v6 default and the tun has no v6 address — add them so marked client
                 // v6 has somewhere to go. In Root mode the device-capture block already did.
+                // The VPN's own interface has its v6 address already (CoreVpnService).
                 if (!captureDeviceTraffic) {
-                    appendLine("ip -6 addr add ${AppConfig.ROOT_TUN_ADDR_V6} dev $TUN 2>/dev/null || true")
-                    appendLine("ip -6 route replace default dev $TUN table $TABLE 2>/dev/null || true")
+                    if (!vpnTun) appendLine("ip -6 addr add ${AppConfig.ROOT_TUN_ADDR_V6} dev $tun 2>/dev/null || true")
+                    appendLine("ip -6 route replace default dev $tun table $TABLE 2>/dev/null || true")
                     appendLine("ip -6 rule add fwmark $MARK table $TABLE priority $PRIORITY 2>/dev/null || true")
                 }
                 // allow forwarding to/from the tun
-                appendLine("ip6tables -A $v6fwd -i $TUN -j ACCEPT")
-                appendLine("ip6tables -A $v6fwd -o $TUN -j ACCEPT")
+                appendLine("ip6tables -A $v6fwd -i $tun -j ACCEPT")
+                appendLine("ip6tables -A $v6fwd -o $tun -j ACCEPT")
                 // mark forwarded (non-locally-sourced) client v6 into the tun table. DNS first
                 // so a query to a LAN/router resolver is still tunneled (MARK survives RETURN);
                 // keep loopback, link-local (NDP/RA) and ULA/multicast direct.
                 appendLine("ip6tables -t mangle -N $v6pre 2>/dev/null || true")
                 appendLine("ip6tables -t mangle -F $v6pre")
-                appendLine("ip6tables -t mangle -A $v6pre ! -i $TUN -p udp --dport 53 -j MARK --set-xmark $MARK")
-                appendLine("ip6tables -t mangle -A $v6pre ! -i $TUN -p tcp --dport 53 -j MARK --set-xmark $MARK")
-                bypassCidrsV6.forEach { appendLine("ip6tables -t mangle -A $v6pre ! -i $TUN -d $it -j RETURN") }
-                appendLine("ip6tables -t mangle -A $v6pre ! -i $TUN -j MARK --set-xmark $MARK")
+                appendLine("ip6tables -t mangle -A $v6pre ! -i $tun -p udp --dport 53 -j MARK --set-xmark $MARK")
+                appendLine("ip6tables -t mangle -A $v6pre ! -i $tun -p tcp --dport 53 -j MARK --set-xmark $MARK")
+                bypassCidrsV6.forEach { appendLine("ip6tables -t mangle -A $v6pre ! -i $tun -d $it -j RETURN") }
+                appendLine("ip6tables -t mangle -A $v6pre ! -i $tun -j MARK --set-xmark $MARK")
                 appendLine("ip6tables -t mangle -D PREROUTING -j $v6pre 2>/dev/null || true")
                 appendLine("ip6tables -t mangle -A PREROUTING -j $v6pre")
                 // fail closed: any forwarded v6 that wasn't marked into the tun (e.g. the
@@ -464,6 +519,12 @@ object RootProxyManager {
         val oomGuardPid = File(runDir, "oomguard.pid").absolutePath
         val corePid = Process.myPid()
         return buildString {
+            // Wait for the xtables lock instead of failing at once: the VPN-mode teardown runs as
+            // the VPN interface goes down, while netd rewrites its own rules under that lock, and
+            // a failed delete here (silenced below) left a jump or a chain behind. Bounded, so a
+            // stuck lock cannot hang the service.
+            appendLine("iptables() { command iptables -w 5 \"\$@\"; }")
+            appendLine("ip6tables() { command ip6tables -w 5 \"\$@\"; }")
             // mangle (TUN2SOCKS), both families
             for (cmd in listOf("iptables", "ip6tables")) {
                 appendLine("$cmd -t mangle -D OUTPUT -j $CHAIN 2>/dev/null || true")

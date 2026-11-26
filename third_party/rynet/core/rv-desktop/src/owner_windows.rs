@@ -136,5 +136,5 @@ fn cached_name(pid: u32) -> Option<String> {
 }
 
 pub fn owner() -> rv_core::engine::Owner {
-    std::sync::Arc::new(|tcp, src, _dst| pid_of(tcp, src).and_then(cached_name))
+    std::sync::Arc::new(|tcp, src, _dst, _host| pid_of(tcp, src).and_then(cached_name))
 }

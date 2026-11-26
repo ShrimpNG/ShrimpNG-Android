@@ -61,14 +61,23 @@ done
 
 `librynet.so` in `V2rayNG/app/libs/<abi>/` is built from `third_party/rynet/core`: upstream
 [yzewe/ryNet](https://github.com/yzewe/ryNet) at commit
-`e1f270392839eb3222cac6dcf03587f2442531f1` (2026-11-25), plain files (no `.git`), unmodified —
-`core/`, `LICENSE` (GPL-3.0-or-later) and `README.md` only; the Android app and the Qt desktop
-client of the upstream repository are not used:
+`e1f270392839eb3222cac6dcf03587f2442531f1` (2026-11-25), plain files (no `.git`) plus one ShrimpNG
+patch (below) — `core/`, `LICENSE` (GPL-3.0-or-later) and `README.md` only; the Android app and the
+Qt desktop client of the upstream repository are not used:
 
 ```bash
 git clone https://github.com/yzewe/ryNet && cd ryNet && git checkout e1f270392839eb3222cac6dcf03587f2442531f1
 git archive HEAD core LICENSE README.md | tar -x -C ../third_party/rynet
 ```
+
+ShrimpNG patch: the owner callback (`rv_core::engine::Owner`) takes a fourth argument, the host the
+connection is routed by (its fake-DNS name or the sniffed SNI/Host, `None` when there is none), so
+the connection journal can store hostnames on ryNet as it does on Xray. It is passed in
+`Engine::process`/`process_when` (`rv-core/src/engine.rs`; for UDP the fake-DNS name), handed to
+Java by `make_owner` in `rv-android/src/lib.rs` as a nullable `String` — the method is now
+`ownerPackage(ZLjava/lang/String;ILjava/lang/String;ILjava/lang/String;)Ljava/lang/String;` — and
+ignored by the desktop owners (`rv-desktop/src/owner*.rs`). The tests creating an `Owner` carry the
+extra argument.
 
 `core/vendor/` is upstream's own patched copies of four crates (`rustls` — Go-style QUIC
 ClientHello layout, `h2`, `quinn-proto`, `tokio`); the two `Cargo.toml.orig` in it are committed
@@ -93,4 +102,5 @@ for abi in arm64-v8a armeabi-v7a x86_64; do cp -f "$OUT/$abi/librynet.so" "V2ray
 ```
 
 With a nightly toolchain that has `rust-src` the script builds `std` itself (`-Zbuild-std`,
-immediate-abort panics) for a smaller library; the committed one is the stable build.
+immediate-abort panics) for a smaller library; the committed one is the stable build. Where such a
+nightly is installed, `RYNET_NIGHTLY=none` makes the script take the stable path.

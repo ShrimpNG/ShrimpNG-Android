@@ -30,8 +30,7 @@ import org.json.JSONObject
  * the Xray core would get — outbounds, routing and DNS — and ignores the inbounds.
  *
  * What it does not have, and why [CoreEngine] keeps Xray for those cases: a local SOCKS/HTTP
- * port (its proxy mode has neither UDP nor a login), WireGuard and Hysteria 1, the per-connection
- * process callback the firewall and the connection log are built on.
+ * port (its proxy mode has neither UDP nor a login), WireGuard and Hysteria 1.
  */
 object RynetCore {
     /** The tun addresses the core's stack is built for (rv-android `TUN_V4`, and its v6 pair). */
@@ -204,15 +203,25 @@ object RynetCore {
      * [content] as the core takes it: under the one name it is started by, with any UIDs in
      * `process` rules — the form the Xray tun needs — turned back into the package names the
      * core compares against (see CoreVpnService.ownerPackage).
+     *
+     * A rule whose apps all fail to resolve (uninstalled since the config was built) is dropped
+     * whole: ryNet reads an empty `process` as no condition at all, so a firewall block for one
+     * app would block every app.
      */
     private fun prepare(content: String, context: Context?): String {
         val json = JsonUtil.parseString(content) ?: return content
         json.addProperty("remarks", PROFILE)
         if (context != null) {
             val pm = context.packageManager
-            json.getAsJsonObject("routing")?.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { rule ->
-                val obj = rule.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
-                val process = obj.get("process")?.takeIf { it.isJsonArray }?.asJsonArray ?: return@forEach
+            val rules = json.getAsJsonObject("routing")?.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray
+            val kept = JsonArray()
+            rules?.forEach { rule ->
+                val obj = rule.takeIf { it.isJsonObject }?.asJsonObject
+                val process = obj?.get("process")?.takeIf { it.isJsonArray }?.asJsonArray
+                if (obj == null || process == null) {
+                    kept.add(rule)
+                    return@forEach
+                }
                 val names = JsonArray()
                 process.forEach { p ->
                     val text = p.takeIf { it.isJsonPrimitive }?.asString ?: return@forEach
@@ -223,8 +232,14 @@ object RynetCore {
                         pm.getPackagesForUid(uid)?.forEach { names.add(JsonPrimitive(it)) }
                     }
                 }
+                if (names.size() == 0) {
+                    LogUtil.w(AppConfig.TAG, "ryNet: dropping a per-app rule, none of its apps is installed")
+                    return@forEach
+                }
                 obj.add("process", names)
+                kept.add(obj)
             }
+            if (rules != null) json.getAsJsonObject("routing").add("rules", kept)
         }
         return JsonUtil.toJson(json)
     }

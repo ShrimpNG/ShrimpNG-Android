@@ -26,6 +26,7 @@ import com.v2ray.ang.core.CoreEngine
 import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.core.RynetCore
 import com.v2ray.ang.enums.EConfigType
+import com.v2ray.ang.handler.ConnectionLogRecorder
 import com.v2ray.ang.handler.FirewallManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
@@ -239,7 +240,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
 
         // Start LAN sharing if enabled in settings
-        RootLanSharing.startClientSharing(this)
+        RootLanSharing.startClientSharing(this, intoVpnTun = usesRynet())
     }
 
     override fun stopService() {
@@ -283,15 +284,28 @@ class CoreVpnService : VpnService(), ServiceControl {
     fun onKeepAlive(on: Boolean) {
     }
 
-    /** The package a connection comes from, for `process` routing rules. */
+    /**
+     * The package a connection comes from, for `process` routing rules. Also feeds the connection
+     * journal, as Xray's process finder does: [host] is the name ryNet routes the connection by
+     * (its fake-DNS name or the sniffed SNI/Host), null when it has none. The callback carries it
+     * through a ShrimpNG patch of ryNet (third_party/README.md).
+     */
     @Keep
-    fun ownerPackage(tcp: Boolean, src: String, srcPort: Int, dst: String, dstPort: Int): String? {
+    fun ownerPackage(tcp: Boolean, src: String, srcPort: Int, dst: String, dstPort: Int, host: String?): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         return try {
             val uid = connectivity.getConnectionOwnerUid(
                 if (tcp) OsConstants.IPPROTO_TCP else OsConstants.IPPROTO_UDP,
                 InetSocketAddress(src, srcPort),
                 InetSocketAddress(dst, dstPort),
+            )
+            ConnectionLogRecorder.offer(
+                network = if (tcp) "tcp" else "udp",
+                srcPort = srcPort,
+                destIp = dst,
+                destPort = dstPort,
+                uid = uid,
+                domain = host,
             )
             if (uid < 0) null else packageManager.getPackagesForUid(uid)?.firstOrNull()
         } catch (_: Exception) {
@@ -337,7 +351,7 @@ class CoreVpnService : VpnService(), ServiceControl {
 
         // Sharing reads its settings when it starts.
         RootLanSharing.stopClientSharing(this)
-        RootLanSharing.startClientSharing(this)
+        RootLanSharing.startClientSharing(this, intoVpnTun = usesRynet())
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: interface rebuilt")
     }
 
@@ -627,8 +641,6 @@ class CoreVpnService : VpnService(), ServiceControl {
             tun2SocksService?.stopTun2Socks()
             tun2SocksService = null
 
-            RootLanSharing.stopClientSharing(this)
-
             CoreServiceManager.stopCoreLoop()
 
             if (isForced) {
@@ -651,6 +663,14 @@ class CoreVpnService : VpnService(), ServiceControl {
                 closeInterfaces()
                 LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed")
             }
+
+            // Last: hotspot sharing's teardown is a run of iptables calls that takes seconds on
+            // a phone, and the app showed the connection up until it was done. Tethered clients
+            // meanwhile reach a helper with no core behind it, so they are cut off, not sent out
+            // directly. It still blocks this thread, on purpose: the next start of any of this
+            // process's services (VPN, root mode) waits for it instead of having its fresh rules
+            // removed by a teardown still running.
+            RootLanSharing.stopClientSharing(this)
         }
     }
 }

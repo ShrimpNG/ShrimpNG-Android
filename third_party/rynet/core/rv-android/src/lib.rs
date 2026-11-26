@@ -380,16 +380,21 @@ fn make_keepalive(env: &mut JNIEnv, service: &JObject) -> Result<Arc<dyn Fn(bool
 fn make_owner(env: &mut JNIEnv, service: &JObject) -> Result<rv_core::engine::Owner, String> {
     let vm = env.get_java_vm().map_err(|e| e.to_string())?;
     let svc = env.new_global_ref(service).map_err(|e| e.to_string())?;
-    Ok(Arc::new(move |tcp, src, dst| {
+    Ok(Arc::new(move |tcp, src, dst, host| {
         let mut env = vm.attach_current_thread_permanently().ok()?;
         let s = env.new_string(src.ip().to_string()).ok()?;
         let d = env.new_string(dst.ip().to_string()).ok()?;
+        // ShrimpNG patch: the host as a Java string, null when the connection has none.
+        let h = match host {
+            Some(h) => JObject::from(env.new_string(h).ok()?),
+            None => JObject::null(),
+        };
         let r = env
             .call_method(
                 &svc,
                 "ownerPackage",
-                "(ZLjava/lang/String;ILjava/lang/String;I)Ljava/lang/String;",
-                &[tcp.into(), (&s).into(), (src.port() as i32).into(), (&d).into(), (dst.port() as i32).into()],
+                "(ZLjava/lang/String;ILjava/lang/String;ILjava/lang/String;)Ljava/lang/String;",
+                &[tcp.into(), (&s).into(), (src.port() as i32).into(), (&d).into(), (dst.port() as i32).into(), (&h).into()],
             )
             .and_then(|v| v.l());
         if env.exception_check().unwrap_or(false) {
@@ -397,6 +402,9 @@ fn make_owner(env: &mut JNIEnv, service: &JObject) -> Result<rv_core::engine::Ow
         }
         let _ = env.delete_local_ref(s);
         let _ = env.delete_local_ref(d);
+        if !h.is_null() {
+            let _ = env.delete_local_ref(h);
+        }
         let obj = r.ok()?;
         if obj.is_null() {
             return None;

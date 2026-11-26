@@ -526,6 +526,7 @@
     <string name="shrimp_firewall_enable_title">Turn the firewall on?</string>
     <string name="shrimp_firewall_enable_message">Blocking individual apps requires the tunnel engine to switch to Xray, because the current engine cannot tell which app a connection belongs to. Speed may change. The connection will restart, and turning the firewall back off restores your previous settings.</string>
     <string name="shrimp_firewall_enable_confirm">Turn on</string>
+    <string name="shrimp_firewall_enable_message_rynet">The ryNet core tells which app a connection belongs to by itself, so the firewall works on it as is. Connections that run on Xray (WireGuard, Hysteria 1, or Xray picked in Settings) move to Xray\'s own tunnel engine, where speed may change. The connection will restart, and turning the firewall back off restores your previous settings.</string>
     <string name="shrimp_firewall_inactive_warning">The firewall is on but inactive: the tunnel engine was changed back in the developer settings, or the app is not in VPN mode.</string>
     <string name="shrimp_firewall_search_apps">Search apps</string>
     <string name="shrimp_firewall_app_outside_tunnel">Excluded from the tunnel — cannot be blocked</string>
@@ -737,7 +738,7 @@
     <string name="title_pref_tunnel_watchdog">Check the tunnel after sleep</string>
     <string name="summary_pref_tunnel_watchdog">When the screen turns on or the network changes, verify that traffic still flows and, if it does not, restart the core without dropping the VPN.</string>
     <string name="title_pref_core_engine">Core</string>
-    <string name="summary_pref_core_engine">%1$s. Xray still runs WireGuard and Hysteria 1, the proxy-only and root modes, and connections with the firewall, the connection log or hotspot sharing on. ryNet keeps no local SOCKS/HTTP port.</string>
+    <string name="summary_pref_core_engine">%1$s. Xray still runs WireGuard and Hysteria 1, and the proxy-only and root modes. ryNet keeps no local SOCKS/HTTP port.</string>
     <string name="shrimp_ping_ms">%1$dms</string>
     <string name="shrimp_ping_unavailable">n/a</string>
     <string name="shrimp_ping_one_server">Ping this server</string>
