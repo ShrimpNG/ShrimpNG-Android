@@ -23,6 +23,9 @@ export AR_$t=$TC/llvm-ar
 export CARGO_TARGET_${T}_LINKER=$TC/$CLANG$API-clang
 FLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--pack-dyn-relocs=android"
 cd "$(dirname "$0")"
+# Keep panic/source locations useful without disclosing the builder's paths.
+# The more specific source mapping takes precedence over HOME for checkouts there.
+FLAGS="$FLAGS --remap-path-prefix=$HOME=/build/home --remap-path-prefix=$(pwd -P)=/build/rynet/core"
 NIGHTLY=${RYNET_NIGHTLY:-nightly}
 if rustup run "$NIGHTLY" rustc --print sysroot >/dev/null 2>&1 \
     && [ -d "$(rustup run "$NIGHTLY" rustc --print sysroot)/lib/rustlib/src/rust/library" ]; then
