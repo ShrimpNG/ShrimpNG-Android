@@ -422,7 +422,13 @@
     <string name="routing_settings_locked">Locked, keep this rule when import presets</string>
     <string name="routing_settings_domain">domain</string>
     <string name="routing_settings_ip">ip</string>
-    <string name="routing_settings_process">process (Package Name — only supported when using Xray TUN, routeOnly enabled, and Android 10+)</string>
+    <string name="routing_settings_process">App (package name)</string>
+    <string name="routing_rule_apps_tunnel">App selection isn’t applied while the fast tunnel is on. The rule’s other conditions still work.</string>
+    <string name="routing_rule_apps_tunnel_inactive">This rule isn’t applied: app selection doesn’t work with the fast tunnel.</string>
+    <string name="routing_rule_apps_proxy_only">App selection doesn’t work in proxy-only mode.</string>
+    <string name="routing_rule_apps_old_android">App selection needs Android 10 or newer.</string>
+    <string name="routing_rule_package_missing">App not found: %1$s</string>
+    <string name="routing_rule_no_conditions">This rule has no conditions, so it isn’t applied.</string>
     <string name="routing_settings_port">port</string>
     <string name="routing_settings_protocol">protocol</string>
     <string name="routing_settings_protocol_tip">[http,tls,bittorrent]</string>

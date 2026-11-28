@@ -68,6 +68,14 @@
                 android:lines="1"
                 android:textAppearance="?attr/textAppearanceLabelMedium" />
 
+            <TextView
+                android:id="@+id/rule_reason"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/padding_spacing_dp4"
+                android:textAppearance="?attr/textAppearanceBodySmall"
+                android:visibility="gone" />
+
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton

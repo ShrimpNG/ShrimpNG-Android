@@ -52,9 +52,9 @@ class RoutingEditActivity : BaseActivity() {
             clearServer()
         }
 
-        SettingsManager.canUseProcessRouting().let { canUse ->
-            binding.tilProcess.isEnabled = canUse
-        }
+        // The list is there on Android 10+ whether or not this connection can honour it. A rule
+        // that cannot match apps says so on the rules screen instead of hiding the field.
+        binding.tilProcess.isEnabled = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
     }
 
     private fun setupProcessPicker() {

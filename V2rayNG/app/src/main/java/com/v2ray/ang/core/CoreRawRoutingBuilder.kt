@@ -12,7 +12,6 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
-import com.v2ray.ang.util.PackageUidResolver
 
 /**
  * Applies the user's Expert-mode routing rules to a raw CUSTOM (provider-supplied) config.
@@ -206,24 +205,24 @@ object CoreRawRoutingBuilder {
             hasMatcher = true
         }
 
-        // Resolved here rather than left to the package-name rewrite the caller runs over the whole
-        // config: that rewrite only runs on the Xray tun backend, and a rule that keeps package
-        // names on the hev backend would never match. As in the typed path, a rule naming apps is
-        // dropped whole when the app list cannot be honoured — clearing `process` alone would leave
-        // the other matchers behind and widen a per-app rule into an everyone rule.
-        val declaredProcess = item.process?.filter { it.isNotBlank() }
-        if (!declaredProcess.isNullOrEmpty()) {
-            if (!SettingsManager.canUseProcessRouting()) {
-                LogUtil.w(AppConfig.TAG, "Dropping rule '${item.remarks}': per-app routing unavailable")
-                return null
-            }
-            val uids = PackageUidResolver.packageNamesToUids(context, declaredProcess)
-            if (uids.isEmpty()) {
-                LogUtil.w(AppConfig.TAG, "Dropping rule '${item.remarks}': none of its packages resolved")
-                return null
-            }
-            rule.add("process", JsonArray().apply { uids.forEach { add(it) } })
+        // Apps are matched by name on ryNet and by UID on Xray's own tun. When neither can see
+        // the app (the fast tunnel, proxy-only), the other conditions stay: dropping the rule
+        // here used to throw the domains away with the app list. A rule that names only apps is
+        // still left out, so it cannot widen into a match-everything rule.
+        val apps = RuleProcess.forItem(context, item)
+        if (!item.process.isNullOrEmpty() && !apps.emitRule) {
+            LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}' is not applied: app selection is unavailable and it has no other conditions")
+            return null
+        }
+        apps.processValues?.let { values ->
+            rule.add("process", JsonArray().apply { values.forEach { add(it) } })
             hasMatcher = true
+        }
+        if (apps.appsSkipped) {
+            LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}': app selection is not applied on this connection; its other conditions still are")
+        }
+        if (apps.missing.isNotEmpty()) {
+            LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}': package not found: ${apps.missing.joinToString()}")
         }
 
         if (!hasMatcher) {

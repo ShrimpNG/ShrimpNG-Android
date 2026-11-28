@@ -424,7 +424,13 @@
     <string name="routing_settings_locked">Постоянное (сохранится при импорте правил)</string>
     <string name="routing_settings_domain">Домен</string>
     <string name="routing_settings_ip">IP</string>
-    <string name="routing_settings_process">Процесс (название пакета; поддерживается только при использовании Xray TUN, включённой функции «Домен только для маршрутизации» и ОС Android 10+)</string>
+    <string name="routing_settings_process">Приложение (название пакета)</string>
+    <string name="routing_rule_apps_tunnel">Выбор приложений не применяется, пока включён быстрый туннель. Остальные условия правила работают.</string>
+    <string name="routing_rule_apps_tunnel_inactive">Правило не применяется: выбор приложений не работает с быстрым туннелем.</string>
+    <string name="routing_rule_apps_proxy_only">Выбор приложений не работает в режиме «только прокси».</string>
+    <string name="routing_rule_apps_old_android">Выбор приложений нужен Android 10 или новее.</string>
+    <string name="routing_rule_package_missing">Приложение не найдено: %1$s</string>
+    <string name="routing_rule_no_conditions">В правиле нет условий, оно не применяется.</string>
     <string name="routing_settings_port">Порт</string>
     <string name="routing_settings_protocol">Протокол</string>
     <string name="routing_settings_protocol_tip">[http,tls,bittorrent]</string>

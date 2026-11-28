@@ -177,7 +177,9 @@ object CoreConfigManager {
             // simply never matches and the rule goes inert. Do not "fix" this by stripping the
             // field — that is exactly what made the typed path widen a per-app block into a
             // block-everything rule.
-            if (SettingsManager.canUseProcessRouting()) {
+            // Xray matches process against UID strings. ryNet matches package names, so this rewrite
+            // stays off there; running it would turn a working app rule into one that never matches.
+            if (RuleProcess.form() == RuleProcess.Form.UIDS) {
                 val rulesJson = json.get("routing")?.takeIf { it.isJsonObject }?.asJsonObject
                     ?.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray
                     ?: JsonArray()
@@ -1450,25 +1452,19 @@ object CoreConfigManager {
             rule.ip = updatedIpList
         }
 
-        // A rule that names apps is dropped outright when the app list can't be honoured, rather
-        // than having `process` cleared. Clearing it leaves the remaining fields behind, so
-        // {process:[X], outboundTag:"block"} would silently widen into "block everything" —
-        // Xray either rejects the matcher-less rule and the config fails to start, or, if the
-        // rule carried a port or domain too, it starts applying to every app on the device.
-        val declaredProcess = rule.process
-        if (!declaredProcess.isNullOrEmpty()) {
-            if (!SettingsManager.canUseProcessRouting()) {
-                LogUtil.w(AppConfig.TAG, "Dropping rule '${item.remarks}': per-app routing unavailable")
-                return
-            }
-            val uids = PackageUidResolver.packageNamesToUids(context, declaredProcess)
-            if (uids.isEmpty()) {
-                LogUtil.w(AppConfig.TAG, "Dropping rule '${item.remarks}': none of its packages resolved")
-                return
-            }
-            rule.process = uids
-        } else {
-            rule.process = null
+        // Same split as the raw path: keep domains and ports when apps cannot be matched, and
+        // leave out a rule that named only apps, so it cannot widen into a match-everything rule.
+        val apps = RuleProcess.forItem(context, item)
+        if (!item.process.isNullOrEmpty() && !apps.emitRule) {
+            LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}' is not applied: app selection is unavailable and it has no other conditions")
+            return
+        }
+        rule.process = apps.processValues
+        if (apps.appsSkipped) {
+            LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}': app selection is not applied on this connection; its other conditions still are")
+        }
+        if (apps.missing.isNotEmpty()) {
+            LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}': package not found: ${apps.missing.joinToString()}")
         }
 
         val outboundTag = rule.outboundTag
