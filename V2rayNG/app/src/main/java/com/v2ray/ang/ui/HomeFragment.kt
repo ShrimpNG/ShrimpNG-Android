@@ -108,6 +108,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
             removeDuration = ROW_FADE_MS
             addDuration = ROW_FADE_MS
         }
+        rowAnimator = binding.recyclerServers.itemAnimator
         binding.paneSide?.let { endAtMiddle(it) }
         if (savedInstanceState == null) playEntrance()
 
@@ -189,6 +190,8 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
     }
 
     override fun onDestroyView() {
+        listSwap++
+        binding.recyclerServers.animate().cancel()
         clearTransientUi()
         timerHandler.removeCallbacks(timerTick)
         boundCard = null
@@ -198,6 +201,9 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
     /** When connect was last tapped here, so only the answer to that tap buzzes (see below). */
     private var connectTappedAt = 0L
     private var lastRunning: Boolean? = null
+    private var rowAnimator: androidx.recyclerview.widget.RecyclerView.ItemAnimator? = null
+    private var shownSubscriptionId: String? = null
+    private var listSwap = 0
 
     /**
      * A buzz when the connection comes up or goes down after a tap on connect. Only then: the
@@ -363,6 +369,33 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         mainViewModel.subscriptionIdChanged(first)
     }
 
+    private fun submitServers(list: List<com.v2ray.ang.dto.entities.ServersCache>) {
+        val sub = mainViewModel.subscriptionId
+        val switched = shownSubscriptionId != null && shownSubscriptionId != sub
+        shownSubscriptionId = sub
+        val generation = ++listSwap
+        val rv = binding.recyclerServers
+        if (!switched || !ValueAnimator.areAnimatorsEnabled()) {
+            rv.animate().cancel()
+            rv.alpha = 1f
+            rv.itemAnimator = rowAnimator
+            serverAdapter.submitList(list)
+            return
+        }
+        // One fade of the whole list. Per-row add and remove under the item animator arrives in
+        // ragged steps, because every server in the other subscription is a different row.
+        rv.itemAnimator = null
+        rv.animate().cancel()
+        rv.animate().alpha(0f).setDuration(ROW_FADE_MS).withEndAction {
+            if (generation != listSwap || !isAdded) return@withEndAction
+            serverAdapter.submitList(list)
+            rv.alpha = 0f
+            rv.animate().alpha(1f).setDuration(ROW_FADE_MS).withEndAction {
+                if (generation == listSwap) rv.itemAnimator = rowAnimator
+            }.start()
+        }.start()
+    }
+
     fun refreshServerList() {
         val subItem = MmkvManager.decodeSubscription(mainViewModel.subscriptionId)
         if (subItem == null) {
@@ -378,7 +411,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         binding.layoutEmpty.visibility = View.GONE
         bindSubscriptionChips(mainViewModel.subscriptionId)
         bindSubscriptionCard(subItem)
-        serverAdapter.submitList(mainViewModel.serversCache)
+        submitServers(mainViewModel.serversCache)
     }
 
     private fun bindSubscriptionChips(activeGuid: String) {
