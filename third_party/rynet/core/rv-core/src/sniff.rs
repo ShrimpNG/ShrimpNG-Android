@@ -30,14 +30,14 @@ fn tls_sni(b: &[u8]) -> Option<Option<String>> {
     if b.len() < 6 || b[0] != 0x16 || b[1] != 3 || b[5] != 1 {
         return None;
     }
-    Some(client_hello_sni(b))
+    Some(client_hello_sni(&b[5..]))
 }
 
 fn client_hello_sni(b: &[u8]) -> Option<String> {
-    if b.len() < 5 + 4 {
+    if b.len() < 4 || b[0] != 1 {
         return None;
     }
-    let mut r = &b[5 + 4..];
+    let mut r = &b[4..];
     let skip = |r: &mut &[u8], n: usize| -> Option<()> {
         if r.len() < n {
             return None;
@@ -80,6 +80,61 @@ fn client_hello_sni(b: &[u8]) -> Option<String> {
         e = &e[l..];
     }
     None
+}
+
+/// Inspect a client's first QUIC Initial, without touching the forwarded datagram.
+/// Initial keys are public (RFC 9001); server traffic and later encryption levels are not inspected.
+/// Only a CRYPTO frame starting the handshake can supply a trustworthy ClientHello prefix.
+pub fn quic_initial(b: &[u8]) -> Sniffed {
+    fn varint(b: &mut &[u8]) -> Option<usize> {
+        let size = 1 << (b.first()? >> 6);
+        let (bytes, rest) = b.split_at_checked(size)?;
+        *b = rest;
+        bytes[1..].iter().try_fold((bytes[0] & 63) as usize, |n, x| n.checked_mul(256)?.checked_add(*x as usize))
+    }
+    fn inspect(b: &[u8]) -> Option<Sniffed> {
+        use rustls::{Side, quic::Version};
+        let version = match (b.first()? & 0xf0, b.get(1..5)?) {
+            (0xc0, [0, 0, 0, 1]) => Version::V1,
+            (0xd0, [0x6b, 0x33, 0x43, 0xcf]) => Version::V2,
+            _ => return None,
+        };
+        let mut r = b.get(5..)?;
+        let (dcid, rest) = r.get(1..)?.split_at_checked(*r.first()? as usize)?;
+        if dcid.len() > 20 || *rest.first()? > 20 { return None; }
+        r = rest.get(1 + *rest.first()? as usize..)?;
+        let token = varint(&mut r)?;
+        r = r.get(token..)?;
+        let size = varint(&mut r)?;
+        let pn_offset = b.len() - r.len();
+        let mut packet = b.get(..pn_offset + r.get(..size)?.len())?.to_vec();
+        let suite = rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256.tls13()?.quic_suite()?;
+        let keys = suite.keys(dcid, Side::Server, version).remote;
+        let (prefix, rest) = packet.split_at_mut(pn_offset);
+        let (pn, sample) = rest.split_at_mut_checked(4)?;
+        keys.header.decrypt_in_place(sample.get(..keys.header.sample_len())?, &mut prefix[0], pn).ok()?;
+        let pn_len = (prefix[0] & 3) as usize + 1;
+        let number = pn[..pn_len].iter().fold(0u64, |acc, x| acc * 256 + *x as u64);
+        let (header, payload) = packet.split_at_mut(pn_offset + pn_len);
+        let mut frames = keys.packet.decrypt_in_place(number, header, payload).ok()?;
+        let mut domain = None;
+        while !frames.is_empty() {
+            match varint(&mut frames)? {
+                0 | 1 => (), // PADDING or PING
+                6 => {
+                    let offset = varint(&mut frames)?;
+                    let size = varint(&mut frames)?;
+                    let (data, rest) = frames.split_at_checked(size)?;
+                    if offset == 0 { domain = client_hello_sni(data); }
+                    if domain.is_some() { break; }
+                    frames = rest;
+                }
+                _ => break,
+            }
+        }
+        Some(Sniffed { protocol: Some("quic"), domain })
+    }
+    inspect(b).unwrap_or_default()
 }
 
 fn http_host(b: &[u8]) -> Option<Option<String>> {

@@ -1,12 +1,14 @@
 package com.v2ray.ang.dto
 
 import android.content.Context
+import com.v2ray.ang.core.XrayTunnel
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.CoreResolvedType
 
 data class CoreConfigContext(
     val context: Context,
     val guid: String,
+    val tunnel: XrayTunnel,
     val isCustom: Boolean = false,
     val resolvedOutbounds: List<ResolvedOutbound> = emptyList(),
     val routingDomainRules: List<RoutingDomainRule> = emptyList(),

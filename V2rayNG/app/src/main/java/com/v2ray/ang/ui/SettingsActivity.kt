@@ -17,8 +17,10 @@ import androidx.preference.PreferenceFragmentCompat
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.VPN
 import com.v2ray.ang.R
+import com.v2ray.ang.core.XrayTunnel
 import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.helper.MmkvPreferenceDataStore
 import com.v2ray.ang.root.RootManager
 import com.v2ray.ang.ui.widget.CoreInfoPreference
@@ -336,7 +338,10 @@ class SettingsActivity : BaseActivity(), PreferenceFragmentCompat.OnPreferenceSt
             }
         }
 
-        private fun updateHevTunSettings(enabled: Boolean) {
+        private fun updateHevTunSettings(preferred: Boolean) {
+            val tunnel = XrayTunnel.selected(preferred)
+            val enabled = tunnel.runsHev && SettingsManager.isVpnMode() && !SettingsManager.isRootMode()
+            useHevTun?.setSummary(if (tunnel.preserveDestination) R.string.hev_automatic_native_summary else R.string.summary_pref_use_hev_tunnel)
             hevTunRwTimeout?.isEnabled = enabled
 
             // The hev tunnel feeds traffic through the local proxy, so it keeps it on — whichever

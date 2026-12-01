@@ -135,14 +135,16 @@ object CoreServiceManager {
      * after it (ryNet reads the tun itself, on its own addresses; Xray through the hev tunnel).
      */
     @Volatile
-    private var engine = CoreEngine.Kind.XRAY
+    private var tunnel: XrayTunnel? = null
+    private val engine get() = tunnel?.engine ?: CoreEngine.Kind.XRAY
+    fun runsHev(): Boolean = tunnel?.runsHev == true
 
     fun activeEngine(): CoreEngine.Kind = engine
 
     /** Pick the core for the selected server, before the VPN service builds its interface. */
     fun planEngine() {
         val selected = resolveSelectedProfile()
-        engine = CoreEngine.plan(selected?.first, selected?.second)
+        tunnel = XrayTunnel.plan(CoreEngine.plan(selected?.first, selected?.second))
     }
 
     private fun coreRunning(): Boolean = coreController.isRunning || RynetCore.isRunning
@@ -416,7 +418,10 @@ object CoreServiceManager {
             )
 
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
-        val result = CoreConfigManager.getV2rayConfigForCore(service, guid)
+        // VPN has already chosen the tunnel used to establish its interface.
+        val planned = if (service is VpnService) checkNotNull(tunnel) else XrayTunnel.plan(CoreEngine.plan(guid, config))
+        tunnel = planned
+        val result = CoreConfigManager.getV2rayConfigForCore(service, guid, planned)
         LogUtil.d(AppConfig.TAG, result.content)
         if (!result.status) {
             error(result.errorMessage.ifBlank { "Failed to get V2Ray config" })
@@ -431,26 +436,25 @@ object CoreServiceManager {
 
         currentConfig = config
         currentGuid = guid
-        // The VPN service plans before it builds its interface (planEngine); root and proxy-only
-        // modes build theirs, if any, once the core is chosen.
-        if (service !is VpnService) engine = CoreEngine.plan(guid, config)
         var tunFd = vpnInterface?.fd ?: 0
         val dialerAddr = browserDialerAddressFor(config)
-        if (SettingsManager.isUsingHevTun()) {
+        if (planned.runsHev) {
             tunFd = 0
         }
 
         NotificationManager.showNotification(currentConfig)
         CoreNativeManager.reconcileBrowserDialer(dialerAddr)
         if (!startRynetOrFallBack(service, guid, result.content, vpnInterface)) {
-            if (engine == CoreEngine.Kind.RYNET) {
-                // The interface was built for ryNet; Xray needs its own, and the hev tunnel on it.
-                engine = CoreEngine.Kind.XRAY
+            if (planned.engine == CoreEngine.Kind.RYNET) {
+                val fallback = XrayTunnel.plan(CoreEngine.Kind.XRAY)
+                val xray = CoreConfigManager.getV2rayConfigForCore(service, guid, fallback)
+                check(xray.status) { xray.errorMessage }
+                tunnel = fallback
                 val control = serviceControl?.get() ?: error("Core failed to start")
-                tunFd = control.prepareCoreReload(true)
+                if (service is VpnService) tunFd = control.prepareCoreReload(true)
                 if (tunFd < 0) error("Core failed to start")
-                coreController.startLoop(result.content, tunFd)
-                control.onCoreReloaded(true)
+                coreController.startLoop(xray.content, tunFd)
+                if (service is VpnService) control.onCoreReloaded(true)
             } else {
                 coreController.startLoop(result.content, tunFd)
             }
@@ -510,16 +514,13 @@ object CoreServiceManager {
     ): Boolean {
         if (engine != CoreEngine.Kind.RYNET) return false
         // Outside VPN mode nothing was built for ryNet yet: a fallback is a plain Xray start.
-        val vpn = service is VpnService
         CoreEngine.configReason()?.let {
             LogUtil.w(AppConfig.TAG, "Core: Xray for '${currentConfig?.remarks}': $it")
-            if (!vpn) engine = CoreEngine.Kind.XRAY
             return false
         }
         val tunFd = rynetTunFor(service, vpnInterface?.fd)
         if (tunFd == null) {
             LogUtil.w(AppConfig.TAG, "Core: no tun for ryNet, using Xray")
-            engine = CoreEngine.Kind.XRAY
             return false
         }
         val reason = RynetCore.unsupportedReason(content) ?: try {
@@ -529,7 +530,6 @@ object CoreServiceManager {
             e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
         }
         CoreEngine.reject(guid, reason)
-        if (!vpn) engine = CoreEngine.Kind.XRAY
         return false
     }
 
@@ -871,7 +871,8 @@ object CoreServiceManager {
         // Rebuilt rather than reused: settings may have changed, and this is also what re-resolves
         // the server's address, which is pinned into the config at build time and may itself be
         // what went stale.
-        val result = CoreConfigManager.getV2rayConfigForCore(service, guid)
+        var planned = XrayTunnel.plan(CoreEngine.plan(guid, config))
+        var result = CoreConfigManager.getV2rayConfigForCore(service, guid, planned)
         if (!result.status) {
             LogUtil.e(AppConfig.TAG, "Restart ($reason): config rebuild failed, keeping the running core: ${result.errorMessage}")
             if (refresh) {
@@ -885,7 +886,7 @@ object CoreServiceManager {
         if (refresh && result.notice.isNotEmpty()) mainHandler.post { service.toast(result.notice) }
 
         // The core can change with the server or the settings, and the interface goes with it.
-        var next = CoreEngine.plan(guid, config)
+        var next = planned.engine
         if (next == CoreEngine.Kind.RYNET) {
             RynetCore.unsupportedReason(result.content)?.let {
                 CoreEngine.reject(guid, it)
@@ -899,8 +900,16 @@ object CoreServiceManager {
             }
         }
         if (next != engine) LogUtil.i(AppConfig.TAG, "Restart ($reason): core $engine -> $next")
-        var rebuilt = refresh || next != engine
-        engine = next
+        if (next != planned.engine) {
+            planned = XrayTunnel.plan(next)
+            result = CoreConfigManager.getV2rayConfigForCore(service, guid, planned)
+            if (!result.status) {
+                LogUtil.e(AppConfig.TAG, "Restart ($reason): Xray config rebuild failed: ${result.errorMessage}")
+                return
+            }
+        }
+        var rebuilt = refresh || next != engine || planned.runsHev != runsHev()
+        tunnel = planned
         var tunFd = control.prepareCoreReload(rebuilt)
         if (tunFd < 0) {
             LogUtil.i(AppConfig.TAG, "Restart ($reason): the service is stopping, nothing to reload")
@@ -912,16 +921,19 @@ object CoreServiceManager {
         if (error != null && error != SWAP_ABORTED && engine == CoreEngine.Kind.RYNET) {
             // ryNet would not take it: the same server on Xray, on an interface built for Xray.
             CoreEngine.reject(guid, error)
-            engine = CoreEngine.Kind.XRAY
+            planned = XrayTunnel.plan(CoreEngine.Kind.XRAY)
+            result = CoreConfigManager.getV2rayConfigForCore(service, guid, planned)
+            tunnel = planned
             rebuilt = true
             tunFd = control.prepareCoreReload(true)
             if (tunFd < 0) {
                 LogUtil.i(AppConfig.TAG, "Restart ($reason): the service is stopping, nothing to reload")
                 return
             }
-            error = swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = false)
+            error = if (result.status) swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = false)
+                else result.errorMessage.ifBlank { "Xray config rebuild failed" }
         }
-        if (error != null && error != SWAP_ABORTED) {
+        if (result.status && error != null && error != SWAP_ABORTED) {
             LogUtil.w(AppConfig.TAG, "Restart ($reason): core did not come back ($error), trying once more")
             Thread.sleep(RESTART_RETRY_DELAY_MS)
             error = swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = false)

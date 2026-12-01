@@ -1712,6 +1712,10 @@ impl Engine {
     }
 
     pub fn udp_route(&self, src: Option<SocketAddr>, dst: SocketAddr) -> Option<u64> {
+        self.udp_packet_route(src, dst, &[])
+    }
+
+    pub fn udp_packet_route(&self, src: Option<SocketAddr>, dst: SocketAddr, packet: &[u8]) -> Option<u64> {
         if self.ipv4_only && dst.is_ipv6() {
             return None;
         }
@@ -1722,7 +1726,7 @@ impl Engine {
             *at = now;
             return *r;
         }
-        let r = self.udp_route_uncached(src, dst);
+        let r = self.udp_route_uncached(src, dst, packet);
         let mut routes = self.udp_routes.borrow_mut();
         if routes.len() >= 1024 {
             routes.retain(|_, (_, at)| now - *at < UDP_ROUTE_TTL);
@@ -1734,12 +1738,14 @@ impl Engine {
         r
     }
 
-    fn udp_route_uncached(&self, src: Option<SocketAddr>, dst: SocketAddr) -> Option<u64> {
+    fn udp_route_uncached(&self, src: Option<SocketAddr>, dst: SocketAddr, packet: &[u8]) -> Option<u64> {
         let fake = self.is_fake(dst.ip());
         let name = fake.then(|| crate::dns::fake::name_for(dst.ip())).flatten();
         let process = self.udp_process(src, dst);
         let mut ctx = udp_ctx(dst, fake, process.as_deref());
-        ctx.domain = name.as_deref();
+        let sniffed = crate::sniff::quic_initial(packet);
+        ctx.domain = name.as_deref().or(sniffed.domain.as_deref());
+        ctx.protocol = sniffed.protocol;
         let class = match self.route(&ctx) {
             Out::Proxy(p) if dst.port() == 443 && self.no_udp443.contains(&Rc::as_ptr(&p)) => return None,
             Out::Proxy(p) if p.udp_allowed(dst.port()) => Rc::as_ptr(&p) as u64,
@@ -1752,8 +1758,12 @@ impl Engine {
         })
     }
 
-    fn udp_session_out(&self, src: Option<SocketAddr>, dst: SocketAddr, process: Option<&str>) -> (Out, Trace) {
-        let (out, mut trace) = self.route_tagged(&udp_ctx(dst, false, process));
+    fn udp_session_out(&self, src: Option<SocketAddr>, dst: SocketAddr, process: Option<&str>, packet: &[u8]) -> (Out, Trace) {
+        let sniffed = crate::sniff::quic_initial(packet);
+        let mut ctx = udp_ctx(dst, false, process);
+        ctx.domain = sniffed.domain.as_deref();
+        ctx.protocol = sniffed.protocol;
+        let (out, mut trace) = self.route_tagged(&ctx);
         let Some(class) = self.udp_routes.borrow().get(&(src, dst)).and_then(|(r, _)| *r) else { return (out, trace) };
         if udp_class(&out) == Some(class) {
             return (out, trace);
@@ -1789,7 +1799,7 @@ impl Engine {
         if self.is_fake(dst.ip()) {
             return self.udp_fake(first, rx, reply, process.as_deref(), src).await;
         }
-        let (out, trace) = self.udp_session_out(src, dst, process.as_deref());
+        let (out, trace) = self.udp_session_out(src, dst, process.as_deref(), &first.1);
         let served = main_proxy(&out, trace.last.as_deref()).then(|| std::cell::Cell::new(false));
         let seen = |from: SocketAddr, data: &[u8]| {
             if let Some(s) = &served {
@@ -1831,6 +1841,7 @@ impl Engine {
         let name =
             crate::dns::fake::name_for(fake.ip()).ok_or_else(|| Error::Io(io::Error::other(format!("fakedns: unknown address {fake}"))))?;
         let mut ctx = udp_ctx(fake, true, process);
+        ctx.protocol = crate::sniff::quic_initial(&first.1).protocol;
         ctx.domain = Some(&name);
         let (out, trace) = Box::pin(self.route_async(&ctx)).await;
         let via = trace.path;
@@ -3501,6 +3512,39 @@ mod tests {
         assert!(e.udp_route(None, "8.8.8.8:443".parse().unwrap()).is_some());
     }
 
+    #[tokio::test]
+    async fn expert_routes_browser_quic_by_domain_and_package() {
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        let tls = crate::quic::crypto("2ip.io", true, &Default::default(), &[b"h3".to_vec()]).unwrap();
+        let _connection = client.connect_with(quinn::ClientConfig::new(std::sync::Arc::new(tls)), socket.local_addr().unwrap(), "2ip.io").unwrap();
+        let mut packet = [0; 2048];
+        let n = tokio::time::timeout(Duration::from_secs(2), socket.recv(&mut packet)).await.unwrap().unwrap();
+        let p = rv_config::parse_subscription(r#"{"remarks":"ShrimpNG","outbounds":[{"protocol":"freedom","tag":"default"},{"protocol":"blackhole","tag":"deny"}],"routing":{"rules":[{"domain":["domain:2ip.io"],"process":["com.android.chrome"],"outboundTag":"deny"},{"network":"tcp,udp","outboundTag":"default"}]}}"#).unwrap().remove(0);
+        let opts = Options { routing: RoutingMode::Subscription, owner: Some(std::sync::Arc::new(|_, src, _, _| Some(if src.port() == 5000 { "com.android.chrome" } else { "other.app" }.into()))), ..Default::default() };
+        let e = Engine::new(&p, &GeoData::default(), None, &opts).unwrap();
+        let dst = "203.0.113.2:443".parse().unwrap();
+        let route = |port| e.udp_packet_route(Some(SocketAddr::from(([10,0,0,2], port))), dst, &packet[..n]);
+        assert!(n >= 1200);
+        assert_eq!(route(5001), Some(1));
+        assert_eq!(route(5000), None);
+
+        // Proxy-only calls udp_from directly, without the tun admission cache.
+        // Reject outbound socket creation in the test so nothing leaves this host.
+        let e = Engine::new(&p, &GeoData::default(), Some(std::sync::Arc::new(|_| Err(io::Error::other("direct socket opened")))), &opts).unwrap();
+        for port in [5000, 5001] {
+            let (tx, mut rx) = mpsc::channel(1);
+            tx.send((dst, packet[..n].to_vec())).await.unwrap();
+            drop(tx);
+            let result = e.udp_from(Some(SocketAddr::from(([10, 0, 0, 2], port))), &mut rx, &|_, _| {}).await;
+            if port == 5000 {
+                assert!(result.is_ok(), "blocked QUIC reached direct: {result:?}");
+            } else {
+                assert!(result.unwrap_err().to_string().contains("direct socket opened"));
+            }
+        }
+    }
+
     #[test]
     fn udp_flow_keeps_its_balancer_outbound_while_active() {
         let mut p = profile();
@@ -3521,7 +3565,7 @@ mod tests {
                 *at -= UDP_ROUTE_TTL * 6 / 10;
             }
             assert_eq!(e.udp_route(Some(src), dst), first);
-            assert_eq!(udp_class(&e.udp_session_out(Some(src), dst, None).0), first);
+            assert_eq!(udp_class(&e.udp_session_out(Some(src), dst, None, &[]).0), first);
         }
     }
 

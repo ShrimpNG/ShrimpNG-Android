@@ -154,8 +154,8 @@ object FirewallManager {
     }
 
     /** Domains that should be pinned to 127.0.0.1 in DNS hosts (all BLOCK rules). */
-    fun blockedDomainsForDns(): List<String> =
-        allDomains().filter { it.status == DestRuleStatus.BLOCK }.map { it.domain }.distinct()
+    internal fun blockedDomainsForDns(rules: List<CustomDomainRule> = allDomains()): List<String> =
+        rules.filter { it.status == DestRuleStatus.BLOCK && it.uidScope == FirewallPolicyStore.SCOPE_GLOBAL }.map { it.domain }.distinct()
 
     data class VerdictSnapshot(
         val domains: List<CustomDomainRule>,

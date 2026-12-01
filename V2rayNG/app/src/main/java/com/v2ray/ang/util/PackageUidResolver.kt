@@ -22,6 +22,17 @@ object PackageUidResolver {
     val packageUidMap: Map<String, String>
         get() = packageUidCache
 
+    /** Fresh, exact names for the current Android user; no failed lookup per preset entry. */
+    @Suppress("DEPRECATION")
+    internal fun installedUidByPackage(context: Context): Map<String, Int> =
+        context.packageManager.getInstalledApplications(0).associate { it.packageName to it.uid }
+
+    internal fun uidsForInstalledPackages(context: Context, packages: Collection<String>): List<Int> {
+        if (packages.isEmpty()) return emptyList()
+        val installed = installedUidByPackage(context)
+        return packages.mapNotNull(installed::get).distinct().sorted()
+    }
+
     fun packageNamesToUids(context: Context, packageNames: List<String>): List<String> {
         return packageNames.mapNotNull { pkg ->
             packageUidCache[pkg] ?: resolveUid(context, pkg)?.also { uid ->

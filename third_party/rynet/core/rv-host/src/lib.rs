@@ -352,6 +352,10 @@ impl Handler for EngineHandler {
         self.current().udp_route(Some(src), dst)
     }
 
+    fn udp_packet_route(&self, src: SocketAddr, dst: SocketAddr, payload: &[u8]) -> Option<u64> {
+        self.current().udp_packet_route(Some(src), dst, payload)
+    }
+
     fn udp(&self, mut rx: tokio::sync::mpsc::Receiver<(SocketAddr, Vec<u8>)>, reply: rv_tun::UdpReply) -> LocalBoxFuture<()> {
         let engine = self.current();
         Box::pin(async move {

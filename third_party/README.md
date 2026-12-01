@@ -61,7 +61,7 @@ done
 
 `librynet.so` in `V2rayNG/app/libs/<abi>/` is built from `third_party/rynet/core`: upstream
 [yzewe/ryNet](https://github.com/yzewe/ryNet) at commit
-`e1f270392839eb3222cac6dcf03587f2442531f1` (2026-11-25), plain files (no `.git`) plus two ShrimpNG
+`e1f270392839eb3222cac6dcf03587f2442531f1` (2026-11-25), plain files (no `.git`) plus three ShrimpNG
 patches (below) — `core/`, `LICENSE` (GPL-3.0-or-later) and `README.md` only; the Android app and the
 Qt desktop client of the upstream repository are not used:
 
@@ -91,6 +91,12 @@ ASSOCIATE (one core session per destination through `Engine::udp_from`, for as l
 connection lives), and the listening address. `start()` in `rv-android/src/lib.rs` reads them from
 the start options `proxyListen`, `proxyPort`, `proxyUser`, `proxyPass`, `proxyUdp`; `serve_proxy`
 and the `#[path]` include of proxy.rs are gone from it. proxy.rs itself is untouched.
+
+ShrimpNG patch 3: `rv-tun` and `rv-host` pass the UDP datagram to the engine's route lookup.
+`rv-core/src/sniff.rs` reads a visible SNI from a client QUIC v1/v2 Initial; fake DNS names
+still take precedence. UDP admission and session selection (including proxy-only sessions
+without a tun cache entry) use this information for domain/protocol rules alongside the owner.
+The sniffer does not reassemble fragmented handshakes or recover an ECH-hidden name.
 
 `core/vendor/` is upstream's own patched copies of four crates (`rustls` — Go-style QUIC
 ClientHello layout, `h2`, `quinn-proto`, `tokio`); the two `Cargo.toml.orig` in it are committed

@@ -28,12 +28,14 @@ object CoreConfigContextBuilder {
      *
      * Null is returned only when the selected profile cannot be loaded.
      */
-    fun build(context: Context, guid: String): CoreConfigContext? {
+    fun build(context: Context, guid: String, planned: XrayTunnel? = null): CoreConfigContext? {
         val config = MmkvManager.decodeServerConfig(guid) ?: return null
+
+        val tunnel = planned ?: XrayTunnel.plan(CoreEngine.plan(guid, config))
 
         // CUSTOM: return immediately — CoreConfigManager handles this path on its own.
         if (config.configType == EConfigType.CUSTOM) {
-            return CoreConfigContext(context = context, guid = guid, isCustom = true)
+            return CoreConfigContext(context = context, guid = guid, tunnel = tunnel, isCustom = true)
         }
 
         // Step 1: Resolve the main outbound (always tag = TAG_PROXY).
@@ -49,6 +51,7 @@ object CoreConfigContextBuilder {
         return CoreConfigContext(
             context = context,
             guid = guid,
+            tunnel = tunnel,
             resolvedOutbounds = listOf(primaryResolvedOutbound) + routingResolvedOutbounds,
             routingDomainRules = routingDomainRules,
         )
@@ -229,28 +232,20 @@ object CoreConfigContextBuilder {
      * outbounds are normalized into three tags only: proxy / direct / block.
      */
     private fun collectRoutingDomainRulesForDns(): List<CoreConfigContext.RoutingDomainRule> {
+        val firewallDomains = if (SettingsManager.isFirewallEffective()) FirewallManager.blockedDomainsForDns() else emptyList()
+        val expert = MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_UI_MODE) == AppConfig.ROUTING_UI_MODE_EXPERT
+        return dnsRules(firewallDomains, expert, MmkvManager.decodeRoutingRulesets().orEmpty())
+    }
+
+    internal fun dnsRules(firewallDomains: List<String>, expert: Boolean, rulesetItems: List<com.v2ray.ang.dto.entities.RulesetItem>): List<CoreConfigContext.RoutingDomainRule> {
         val result = mutableListOf<CoreConfigContext.RoutingDomainRule>()
+        if (firewallDomains.isNotEmpty()) result.add(CoreConfigContext.RoutingDomainRule(firewallDomains, AppConfig.TAG_BLOCKED))
 
-        // Firewall domains join the same list as a synthetic block rule, so both DNS-hosts
-        // builders pin them to 127.0.0.1 without either of them needing to know about the
-        // firewall. Added before the early return below: the firewall must still work for a user
-        // who has no routing rules of their own, which is the default.
-        if (SettingsManager.isFirewallEffective()) {
-            FirewallManager.blockedDomainsForDns().takeIf { it.isNotEmpty() }?.let { domains ->
-                result.add(
-                    CoreConfigContext.RoutingDomainRule(
-                        domain = domains,
-                        outboundTag = AppConfig.TAG_BLOCKED
-                    )
-                )
-            }
-        }
-
-        val rulesetItems = MmkvManager.decodeRoutingRulesets() ?: return result
-
+        if (!expert) return result
         rulesetItems
             .asSequence()
-            .filter { it.enabled }
+            .filter { it.enabled && it.process.isNullOrEmpty() && it.ip.isNullOrEmpty() &&
+                it.port.isNullOrBlank() && it.network.isNullOrBlank() && it.protocol.isNullOrEmpty() }
             .filter { !it.domain.isNullOrEmpty() }
             .forEach { rule ->
                 val normalizedOutboundTag = when (rule.outboundTag) {

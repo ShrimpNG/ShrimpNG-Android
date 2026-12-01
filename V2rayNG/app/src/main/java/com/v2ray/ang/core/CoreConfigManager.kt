@@ -46,9 +46,9 @@ object CoreConfigManager {
     /**
      * Build the runtime configuration for normal startup.
      */
-    fun getV2rayConfig(context: Context, guid: String): ConfigResult {
+    fun getV2rayConfig(context: Context, guid: String, tunnel: XrayTunnel? = null): ConfigResult {
         try {
-            val configContext = CoreConfigContextBuilder.build(context, guid)
+            val configContext = CoreConfigContextBuilder.build(context, guid, tunnel)
                 ?: return ConfigResult(status = false, guid = guid, errorMessage = "Failed to build config context")
             if (configContext.isCustom) {
                 return GeoRuleGuard.apply(context, buildV2rayCustomConfig(configContext))
@@ -69,8 +69,8 @@ object CoreConfigManager {
      * connection has — root mode's firewall inbound, on the ports the core is about to listen on.
      * Kept out of [getV2rayConfig], which also serves exports and has to stay free of it.
      */
-    fun getV2rayConfigForCore(context: Context, guid: String): ConfigResult {
-        val result = getV2rayConfig(context, guid)
+    fun getV2rayConfigForCore(context: Context, guid: String, tunnel: XrayTunnel): ConfigResult {
+        val result = getV2rayConfig(context, guid, tunnel)
         val plan = RootFirewall.prepare(context)?.takeIf { it.portByUid.isNotEmpty() }
         val chained = ChainManager.isOn()
         if (!result.status || (plan == null && !chained)) return result
@@ -123,7 +123,7 @@ object CoreConfigManager {
         val result = ConfigResult(true, configContext.guid, raw)
 
         // Trusted-Wi-Fi direct override must be checked even when a tun inbound isn't otherwise
-        // needed, so it can't reuse the needTun() gate below that skips the JSON parse entirely.
+        // needed, so it can't reuse the configContext.tunnel.nativeInbound gate below that skips the JSON parse entirely.
         val onTrustedWifi = WifiSsidUtil.isOnTrustedWifi(context)
         // The fingerprint the user (or the automatic search) settled on for this server, if any.
         val fingerprintOverride = MmkvManager.decodeServerConfig(configContext.guid)
@@ -134,7 +134,7 @@ object CoreConfigManager {
         val hasUserRoutingRules = CoreRawRoutingBuilder.hasEnabledUserRules()
         val speedEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) == true
         val firewall = SettingsManager.isFirewallEffective()
-        if (!needTun() && !onTrustedWifi && !hasUserRoutingRules && fingerprintOverride == null && !speedEnabled && !firewall) {
+        if (!configContext.tunnel.nativeInbound && !onTrustedWifi && !hasUserRoutingRules && fingerprintOverride == null && !speedEnabled && !firewall) {
             return result
         }
 
@@ -150,11 +150,11 @@ object CoreConfigManager {
         // first match wins. That reproduces the precedence configureRouting() gives typed
         // profiles: trusted Wi-Fi over the firewall, the firewall over the user's own rules.
         if (hasUserRoutingRules) {
-            CoreRawRoutingBuilder.injectInto(json, context)
+            CoreRawRoutingBuilder.injectInto(json, context, configContext.tunnel.processForm)
         }
 
         // Prepended before the trusted-Wi-Fi override so a blocked app is blocked either way.
-        // In VPN mode the firewall requires the Xray tun backend, so needTun() is true here; in
+        // In VPN mode the firewall requires the Xray tun backend, so configContext.tunnel.nativeInbound is true here; in
         // root mode it works without one (RootFirewall), which the early return above allows for.
         if (firewall) {
             CoreFirewallBuilder.injectInto(json, context)
@@ -169,7 +169,7 @@ object CoreConfigManager {
             applyTrustedWifiOverride(json)
         }
 
-        if (needTun()) {
+        if (configContext.tunnel.nativeInbound) {
             // Check whether package names need to be replaced with UIDs.
             //
             // Unlike the typed path in appendRoutingUserRule, skipping the rewrite here is safe:
@@ -179,7 +179,7 @@ object CoreConfigManager {
             // block-everything rule.
             // Xray matches process against UID strings. ryNet matches package names, so this rewrite
             // stays off there; running it would turn a working app rule into one that never matches.
-            if (RuleProcess.form() == RuleProcess.Form.UIDS) {
+            if (configContext.tunnel.processForm == RuleProcess.Form.UIDS) {
                 val rulesJson = json.get("routing")?.takeIf { it.isJsonObject }?.asJsonObject
                     ?.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray
                     ?: JsonArray()
@@ -216,7 +216,7 @@ object CoreConfigManager {
 
             // After the tun inbound exists, so it is covered too. Without this a raw config's
             // own sniffing settings win and per-app rules silently stop matching.
-            if (SettingsManager.isFirewallEffective()) {
+            if (SettingsManager.isFirewallEffective() || configContext.tunnel.preserveDestination) {
                 CoreFirewallBuilder.applyRouteOnlySniffing(
                     json,
                     enableDestinationSniffForLog = FirewallManager.isLogEnabled(),
@@ -300,7 +300,7 @@ object CoreConfigManager {
         v2rayConfig.log.loglevel = MmkvManager.decodeSettingsString(AppConfig.PREF_LOGLEVEL) ?: "warning"
         v2rayConfig.remarks = primaryResolvedOutbound.profile.remarks
 
-        configureInbounds(v2rayConfig)
+        configureInbounds(configContext, v2rayConfig)
 
         if (v2rayConfig.outbounds.isNotEmpty()) {
             v2rayConfig.outbounds.removeAt(0)
@@ -600,7 +600,7 @@ object CoreConfigManager {
     private fun initV2rayConfig(configContext: CoreConfigContext): V2rayConfig {
         val context = configContext.context
         val assets: String
-        if (needTun()) {
+        if (configContext.tunnel.nativeInbound) {
             assets = initConfigCacheWithTun ?: Utils.readTextFromAssets(context, "v2ray_config_with_tun.json")
             if (TextUtils.isEmpty(assets)) {
                 error("Missing asset: v2ray_config_with_tun.json")
@@ -623,18 +623,13 @@ object CoreConfigManager {
 
     //region some sub function
 
-    private fun needTun(): Boolean {
-        // Root mode never hands the core a tun: its traffic arrives through the root helper's
-        // own tun and the SOCKS inbound. A tun inbound there would read whatever descriptor 0 is.
-        return SettingsManager.isVpnMode() && !SettingsManager.isRootMode() && !SettingsManager.isUsingHevTun()
-    }
 
     /**
      * Configure inbound listeners and related runtime options.
      */
-    private fun configureInbounds(v2rayConfig: V2rayConfig) {
+    private fun configureInbounds(configContext: CoreConfigContext, v2rayConfig: V2rayConfig) {
         val vpn = SettingsManager.isVpnMode()
-        val useHev = SettingsManager.isUsingHevTun()
+        val useHev = configContext.tunnel.configUsesHev
         val forcedByHev = vpn && useHev
         val forcedBySocksRoot = SettingsManager.isRootMode()
                 || MmkvManager.decodeSettingsBool(AppConfig.PREF_ROOT_LAN_SHARING)
@@ -694,10 +689,12 @@ object CoreConfigManager {
             v2rayConfig.inbounds.removeIf { it.protocol == "socks" || it.protocol == "http" }
         }
 
-        if (needTun()) {
+        if (configContext.tunnel.nativeInbound) {
             val inboundTun = v2rayConfig.inbounds.firstOrNull { e -> e.tag == "tun" }
             inboundTun?.settings?.mtu = SettingsManager.getVpnMtu()
-            inboundTun?.sniffing = inbound1.sniffing
+            inboundTun?.sniffing = inbound1.sniffing?.copy()?.apply {
+                if (configContext.tunnel.preserveDestination) routeOnly = true
+            }
         }
     }
 
@@ -780,7 +777,7 @@ object CoreConfigManager {
         // Root mode hijacks DNS on its own SOCKS inbound (configureRootModeDns); a rule added here
         // for the tun it does not have would also stop that one from being added.
         if (SettingsManager.isVpnMode() && !SettingsManager.isRootMode()) {
-            if (SettingsManager.isUsingHevTun()) {
+            if (configContext.tunnel.configUsesHev) {
                 //hev-socks5-tunnel dns routing
                 v2rayConfig.routing.rules.add(
                     0, V2rayConfig.RoutingBean.RulesBean(
@@ -1350,7 +1347,9 @@ object CoreConfigManager {
         }
 
         if (MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_UI_MODE) != AppConfig.ROUTING_UI_MODE_EXPERT) {
-            appendSimpleModeRouting(configContext.context, v2rayConfig)
+            appendSimpleModeRouting(
+                configContext.context, v2rayConfig, configContext.tunnel.processForm, policyGroupBalancerTags[AppConfig.TAG_PROXY],
+            )
             return
         }
 
@@ -1371,7 +1370,12 @@ object CoreConfigManager {
      * is selected, e.g. "everything via proxy except these Russian services" is just Proxy All
      * (zero general rules) plus the RU-direct scenario alone.
      */
-    private fun appendSimpleModeRouting(context: Context, v2rayConfig: V2rayConfig) {
+    private fun appendSimpleModeRouting(
+        context: Context,
+        v2rayConfig: V2rayConfig,
+        form: RuleProcess.Form,
+        proxyBalancer: String?,
+    ) {
         val mode = MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_SIMPLE_MODE)
             ?: AppConfig.ROUTING_MODE_PROXY_ALL
 
@@ -1383,14 +1387,9 @@ object CoreConfigManager {
             // hosts no geosite category lists. Xray matches `process` against UIDs, and only
             // learns them on the core's own tun — through hev-socks5-tunnel every connection
             // arrives from the tunnel itself — so the rule exists only where it could match.
-            if (SettingsManager.canUseProcessRouting()) {
-                val uids = PackageUidResolver.packageNamesToUids(context, SettingsManager.ruDirectScenarioPackages(context))
-                if (uids.isNotEmpty()) {
-                    v2rayConfig.routing.rules.add(
-                        V2rayConfig.RoutingBean.RulesBean(process = uids, outboundTag = AppConfig.TAG_DIRECT)
-                    )
-                }
-            }
+            SimpleRouting.ruAppRule(form, SettingsManager.ruDirectScenarioPackages(context)) {
+                PackageUidResolver.uidsForInstalledPackages(context, it).map(Int::toString)
+            }?.let(v2rayConfig.routing.rules::add)
         }
         // Only makes sense paired with "Only selected sites through the proxy" — the UI already
         // disables/forces this switch off outside that mode, this is just belt-and-suspenders.
@@ -1398,29 +1397,16 @@ object CoreConfigManager {
             MmkvManager.decodeSettingsBool(AppConfig.PREF_ROUTING_SCENARIO_VPN_SERVICES, false)
         ) {
             v2rayConfig.routing.rules.add(
-                V2rayConfig.RoutingBean.RulesBean(domain = AppConfig.ROUTING_SCENARIO_VPN_SERVICES_TAGS, outboundTag = AppConfig.TAG_PROXY)
+                V2rayConfig.RoutingBean.RulesBean(
+                    domain = AppConfig.ROUTING_SCENARIO_VPN_SERVICES_TAGS,
+                    outboundTag = AppConfig.TAG_PROXY.takeIf { proxyBalancer == null },
+                    balancerTag = proxyBalancer,
+                )
             )
         }
 
-        if (mode == AppConfig.ROUTING_MODE_PROXY_ALL) return
-
-        val domains = MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_SIMPLE_DOMAINS)
-            ?.split(",", "\n")
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
-            .orEmpty()
-        if (domains.isEmpty()) return
-
-        val selectedTag = if (mode == AppConfig.ROUTING_MODE_PROXY_SELECTED) AppConfig.TAG_PROXY else AppConfig.TAG_DIRECT
-        val defaultTag = if (mode == AppConfig.ROUTING_MODE_PROXY_SELECTED) AppConfig.TAG_DIRECT else AppConfig.TAG_PROXY
-
-        v2rayConfig.routing.rules.add(V2rayConfig.RoutingBean.RulesBean(domain = domains, outboundTag = selectedTag))
-        // Xray rejects a RulesBean with zero matcher fields ("no effective fields"), and an
-        // ip=0.0.0.0/0 catch-all misses sniffed (domain-destination) connections under AsIs —
-        // network="tcp,udp" matches everything, same idiom as the POLICYGROUP catch-all.
-        v2rayConfig.routing.rules.add(
-            V2rayConfig.RoutingBean.RulesBean(network = "tcp,udp", outboundTag = defaultTag)
-        )
+        val entries = MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_SIMPLE_DOMAINS).orEmpty()
+        v2rayConfig.routing.rules.addAll(SimpleRouting.selected(mode, entries, proxyBalancer))
     }
 
     /**
@@ -1454,7 +1440,7 @@ object CoreConfigManager {
 
         // Same split as the raw path: keep domains and ports when apps cannot be matched, and
         // leave out a rule that named only apps, so it cannot widen into a match-everything rule.
-        val apps = RuleProcess.forItem(context, item)
+        val apps = RuleProcess.forItem(context, item, configContext.tunnel.processForm)
         if (!item.process.isNullOrEmpty() && !apps.emitRule) {
             LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}' is not applied: app selection is unavailable and it has no other conditions")
             return

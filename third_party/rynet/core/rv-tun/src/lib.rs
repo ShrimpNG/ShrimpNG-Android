@@ -65,6 +65,9 @@ pub trait Handler: 'static {
     }
     fn dns_direct(&self, server: SocketAddr, msg: Vec<u8>) -> LocalBoxFuture<Option<Vec<u8>>>;
     fn udp_route(&self, src: SocketAddr, dst: SocketAddr) -> Option<u64>;
+    fn udp_packet_route(&self, src: SocketAddr, dst: SocketAddr, _payload: &[u8]) -> Option<u64> {
+        self.udp_route(src, dst)
+    }
     fn udp(&self, rx: mpsc::Receiver<(SocketAddr, Vec<u8>)>, reply: UdpReply) -> LocalBoxFuture<()>;
 }
 
@@ -1040,7 +1043,7 @@ fn handle_packet(
             } else {
                 let src = SocketAddr::new(p.src, p.src_port);
                 let dst = SocketAddr::new(p.dst, p.dst_port);
-                let accepted = match handler.udp_route(src, dst) {
+                let accepted = match handler.udp_packet_route(src, dst, &pkt[p.payload_offset..p.total_len]) {
                     Some(route) => udp_packet(udp, (src, route), dst, &pkt[p.payload_offset..p.total_len], handler, ev, tun),
                     None => false,
                 };

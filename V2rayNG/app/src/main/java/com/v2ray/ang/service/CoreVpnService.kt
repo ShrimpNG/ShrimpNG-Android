@@ -263,7 +263,7 @@ class CoreVpnService : VpnService(), ServiceControl {
     /** ryNet reads the tun itself; Xray only when the hev tunnel is off. */
     private fun usesRynet() = CoreServiceManager.activeEngine() == CoreEngine.Kind.RYNET
 
-    private fun usesHevTun() = !usesRynet() && SettingsManager.isUsingHevTun()
+    private fun usesHevTun() = CoreServiceManager.runsHev()
 
     // Called by name from the ryNet core (librynet.so); see dev.yzewe.rynet.core.Native.
 

@@ -68,13 +68,13 @@ object CoreRawRoutingBuilder {
      *
      * @return how many rules were actually emitted; the rest were dropped and logged.
      */
-    fun injectInto(json: JsonObject, context: Context): Int {
+    fun injectInto(json: JsonObject, context: Context, form: RuleProcess.Form): Int {
         val items = enabledUserRules()
         if (items.isEmpty()) return 0
 
         val emitted = JsonArray()
         for (item in items) {
-            val rule = buildRule(json, item, context) ?: continue
+            val rule = buildRule(json, item, context, form) ?: continue
             emitted.add(rule)
         }
         if (emitted.size() == 0) return 0
@@ -159,7 +159,7 @@ object CoreRawRoutingBuilder {
         return true
     }
 
-    private fun buildRule(json: JsonObject, item: RulesetItem, context: Context): JsonObject? {
+    private fun buildRule(json: JsonObject, item: RulesetItem, context: Context, form: RuleProcess.Form): JsonObject? {
         val target = resolveTarget(json, item.outboundTag) ?: run {
             LogUtil.w(
                 AppConfig.TAG,
@@ -209,7 +209,7 @@ object CoreRawRoutingBuilder {
         // the app (the fast tunnel, proxy-only), the other conditions stay: dropping the rule
         // here used to throw the domains away with the app list. A rule that names only apps is
         // still left out, so it cannot widen into a match-everything rule.
-        val apps = RuleProcess.forItem(context, item)
+        val apps = RuleProcess.forItem(context, item, form)
         if (!item.process.isNullOrEmpty() && !apps.emitRule) {
             LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}' is not applied: app selection is unavailable and it has no other conditions")
             return null

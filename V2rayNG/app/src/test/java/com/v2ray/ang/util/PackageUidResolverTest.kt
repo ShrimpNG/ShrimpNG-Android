@@ -1,6 +1,7 @@
 package com.v2ray.ang.util
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -33,5 +34,23 @@ class PackageUidResolverTest {
     @Test fun uidWithPackageResolvesToItsFirstPackage() {
         val pm = mock<PackageManager> { on { getPackagesForUid(99_002) } doReturn arrayOf("org.example", "org.example.shared") }
         assertEquals("org.example", PackageUidResolver.uidToPackageName(context(pm), 99_002))
+    }
+
+    @Test fun `installed app selection resolves exact names once and deduplicates shared UIDs`() {
+        val installed = listOf(
+            app("ru.example.App", 22_000),
+            app("ru.example.app", 33_000),
+            app("ru.example.App.alias", 22_000),
+            app("ru.other", 11_000),
+        )
+        val pm = mock<PackageManager> { on { getInstalledApplications(0) } doReturn installed }
+        val selected = setOf("ru.example.App", "ru.example.App.alias", "ru.other", "ru.missing")
+        assertEquals(listOf(11_000, 22_000), PackageUidResolver.uidsForInstalledPackages(context(pm), selected))
+        verify(pm, times(1)).getInstalledApplications(0)
+    }
+
+    private fun app(name: String, id: Int): ApplicationInfo = mock<ApplicationInfo>().apply {
+        packageName = name
+        uid = id
     }
 }

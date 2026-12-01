@@ -3,7 +3,6 @@ package com.v2ray.ang.core
 import android.content.Context
 import android.os.Build
 import com.v2ray.ang.dto.entities.RulesetItem
-import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.PackageUidResolver
 
@@ -50,15 +49,7 @@ object RuleProcess {
     }
 
     /** Package names on ryNet (it does not use the fast tunnel). UIDs on Xray's own tun. */
-    fun form(): Form {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return Form.UNAVAILABLE
-        val guid = MmkvManager.getSelectServer()
-        val profile = guid?.let { MmkvManager.decodeServerConfig(it) }
-        val rynet = CoreEngine.plan(guid, profile) == CoreEngine.Kind.RYNET
-        if (rynet && (SettingsManager.isVpnMode() || SettingsManager.isRootMode())) return Form.NAMES
-        if (SettingsManager.isUsingHevTun() || !SettingsManager.isVpnMode()) return Form.UNAVAILABLE
-        return Form.UIDS
-    }
+    fun form(): Form = XrayTunnel.selected().processForm
 
     fun skipWhy(): SkipWhy {
         if (form() != Form.UNAVAILABLE) return SkipWhy.NONE
@@ -69,12 +60,12 @@ object RuleProcess {
         }
     }
 
-    fun forItem(context: Context, item: RulesetItem): Outcome {
+    fun forItem(context: Context, item: RulesetItem, form: Form = form()): Outcome {
         val packages = item.process?.filter { it.isNotBlank() }.orEmpty()
         val other = !item.domain.isNullOrEmpty() || !item.ip.isNullOrEmpty() || !item.protocol.isNullOrEmpty()
             || !item.port.isNullOrBlank() || !item.network.isNullOrBlank()
         val installed = packages.filter { PackageUidResolver.packageNamesToUids(context, listOf(it)).isNotEmpty() }
         val uids = PackageUidResolver.packageNamesToUids(context, packages)
-        return outcome(packages, other, form(), installed, uids)
+        return outcome(packages, other, form, installed, uids)
     }
 }
