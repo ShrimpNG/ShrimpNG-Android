@@ -27,7 +27,7 @@
 #include "hev-main.h"
 
 static int
-hev_socks5_tunnel_main_inner (int tun_fd)
+hev_socks5_tunnel_main_inner (int tun_fd, void (*ready) (void))
 {
     const char *pid_file;
     const char *log_file;
@@ -44,17 +44,20 @@ hev_socks5_tunnel_main_inner (int tun_fd)
     hev_socks5_set_tcp_timeout (res);
     res = hev_config_get_misc_udp_read_write_timeout ();
     hev_socks5_set_udp_timeout (res);
-
     res = hev_config_get_misc_udp_recv_buffer_size ();
     hev_socks5_set_udp_recv_buffer_size (res);
 
     res = hev_logger_init (log_level, log_file);
-    if (res < 0)
-        return -2;
+    if (res < 0) {
+        res = -2;
+        goto fini_config;
+    }
 
     res = hev_socks5_logger_init (log_level, log_file);
-    if (res < 0)
-        return -3;
+    if (res < 0) {
+        res = -3;
+        goto fini_logger;
+    }
 
     nofile = hev_config_get_misc_limit_nofile ();
     res = set_limit_nofile (nofile);
@@ -66,35 +69,57 @@ hev_socks5_tunnel_main_inner (int tun_fd)
         run_as_daemon (pid_file);
 
     res = hev_task_system_init ();
-    if (res < 0)
-        return -4;
+    if (res < 0) {
+        res = -4;
+        goto fini_socks5_logger;
+    }
 
     lwip_init ();
-
     res = hev_socks5_tunnel_init (tun_fd);
-    if (res < 0)
-        return -5;
+    if (res < 0) {
+        res = -5;
+        goto fini_task_system;
+    }
 
+    if (ready)
+        ready ();
     hev_socks5_tunnel_run ();
-
     hev_socks5_tunnel_fini ();
-    hev_socks5_logger_fini ();
-    hev_logger_fini ();
-    hev_config_fini ();
+fini_task_system:
     hev_task_system_fini ();
-
-    return 0;
+fini_socks5_logger:
+    hev_socks5_logger_fini ();
+fini_logger:
+    hev_logger_fini ();
+fini_config:
+    hev_config_fini ();
+    return res;
 }
 
-int
-hev_socks5_tunnel_main_from_file (const char *config_path, int tun_fd)
+static int
+main_from_file (const char *config_path, int tun_fd, void (*ready) (void))
 {
     int res = hev_config_init_from_file (config_path);
     if (res < 0)
         return -1;
 
-    return hev_socks5_tunnel_main_inner (tun_fd);
+    return hev_socks5_tunnel_main_inner (tun_fd, ready);
 }
+
+int
+hev_socks5_tunnel_main_from_file (const char *config_path, int tun_fd)
+{
+    return main_from_file (config_path, tun_fd, NULL);
+}
+
+#ifdef ANDROID
+int
+hev_socks5_tunnel_main_from_file_ready (const char *config_path, int tun_fd,
+                                       void (*ready) (void))
+{
+    return main_from_file (config_path, tun_fd, ready);
+}
+#endif
 
 int
 hev_socks5_tunnel_main_from_str (const unsigned char *config_str,
@@ -104,7 +129,7 @@ hev_socks5_tunnel_main_from_str (const unsigned char *config_str,
     if (res < 0)
         return -1;
 
-    return hev_socks5_tunnel_main_inner (tun_fd);
+    return hev_socks5_tunnel_main_inner (tun_fd, NULL);
 }
 
 int

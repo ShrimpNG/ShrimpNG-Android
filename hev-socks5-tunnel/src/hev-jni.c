@@ -9,13 +9,9 @@
 
 #ifdef ANDROID
 
+#include <errno.h>
 #include <jni.h>
 #include <pthread.h>
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <signal.h>
-#include <string.h>
 
 #include "hev-main.h"
 
@@ -35,108 +31,134 @@
 #define N_ELEMENTS(arr) (sizeof (arr) / sizeof ((arr)[0]))
 
 typedef struct _ThreadData ThreadData;
-
 struct _ThreadData
 {
-    char *path;
+    const char *path;
     int fd;
 };
 
 static int is_working;
-static JavaVM *java_vm;
 static pthread_t work_thread;
-static pthread_mutex_t mutex;
-static pthread_key_t current_jni_env;
+static pthread_mutex_t service_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t startup_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t startup_cond = PTHREAD_COND_INITIALIZER;
+static int startup_done;
+static int startup_result;
 
-static void native_start_service (JNIEnv *env, jobject thiz, jstring conig_path,
+static jint native_start_service (JNIEnv *env, jobject thiz, jstring config_path,
                                   jint fd);
 static void native_stop_service (JNIEnv *env, jobject thiz);
 static jlongArray native_get_stats (JNIEnv *env, jobject thiz);
 
 static JNINativeMethod native_methods[] = {
-    { "TProxyStartService", "(Ljava/lang/String;I)V",
+    { "TProxyStartService", "(Ljava/lang/String;I)I",
       (void *)native_start_service },
     { "TProxyStopService", "()V", (void *)native_stop_service },
     { "TProxyGetStats", "()[J", (void *)native_get_stats },
 };
-
-static void
-detach_current_thread (void *env)
-{
-    (*java_vm)->DetachCurrentThread (java_vm);
-}
 
 jint
 JNI_OnLoad (JavaVM *vm, void *reserved)
 {
     JNIEnv *env = NULL;
     jclass klass;
+    int res;
 
-    java_vm = vm;
-    if (JNI_OK != (*vm)->GetEnv (vm, (void **)&env, JNI_VERSION_1_4)) {
-        return 0;
-    }
+    if (JNI_OK != (*vm)->GetEnv (vm, (void **)&env, JNI_VERSION_1_4))
+        return JNI_ERR;
 
     klass = (*env)->FindClass (env, STR (PKGNAME) "/" STR (CLSNAME));
-    (*env)->RegisterNatives (env, klass, native_methods,
-                             N_ELEMENTS (native_methods));
+    if (!klass)
+        return JNI_ERR;
+    res = (*env)->RegisterNatives (env, klass, native_methods,
+                                   N_ELEMENTS (native_methods));
     (*env)->DeleteLocalRef (env, klass);
-
-    pthread_key_create (&current_jni_env, detach_current_thread);
-    pthread_mutex_init (&mutex, NULL);
+    if (res != JNI_OK)
+        return JNI_ERR;
 
     return JNI_VERSION_1_4;
+}
+
+static void
+report_startup (int result)
+{
+    pthread_mutex_lock (&startup_mutex);
+    startup_result = result;
+    startup_done = 1;
+    pthread_cond_signal (&startup_cond);
+    pthread_mutex_unlock (&startup_mutex);
+}
+
+static void
+on_ready (void)
+{
+    report_startup (0);
 }
 
 static void *
 thread_handler (void *data)
 {
-    ThreadData *tdata = data;
+    ThreadData tdata = *(ThreadData *)data;
+    int res;
 
-    hev_socks5_tunnel_main (tdata->path, tdata->fd);
-
-    free (tdata->path);
-    free (tdata);
+    res = hev_socks5_tunnel_main_from_file_ready (tdata.path, tdata.fd, on_ready);
+    if (res != 0)
+        report_startup (res);
 
     return NULL;
 }
 
-static void
+static jint
 native_start_service (JNIEnv *env, jobject thiz, jstring config_path, jint fd)
 {
-    const jbyte *bytes;
-    ThreadData *tdata;
-    int res;
+    ThreadData tdata;
+    int err, res;
 
-    pthread_mutex_lock (&mutex);
-
-    if (is_working)
+    pthread_mutex_lock (&service_mutex);
+    if (is_working) {
+        res = -EBUSY;
         goto exit;
-
-    tdata = malloc (sizeof (ThreadData));
-    tdata->fd = fd;
-
-    bytes = (const jbyte *)(*env)->GetStringUTFChars (env, config_path, NULL);
-    tdata->path = strdup ((const char *)bytes);
-    (*env)->ReleaseStringUTFChars (env, config_path, (const char *)bytes);
-
-    res = pthread_create (&work_thread, NULL, thread_handler, tdata);
-    if (res != 0) {
-        free (tdata->path);
-        free (tdata);
+    }
+    if (!config_path || fd < 0) {
+        res = -EINVAL;
         goto exit;
     }
 
-    is_working = 1;
+    tdata.fd = fd;
+    tdata.path = (*env)->GetStringUTFChars (env, config_path, NULL);
+    if (!tdata.path) {
+        res = -ENOMEM;
+        goto exit;
+    }
+
+    /* Serialize start/stop separately from the worker's readiness signal. */
+    pthread_mutex_lock (&startup_mutex);
+    startup_done = 0;
+    err = pthread_create (&work_thread, NULL, thread_handler, &tdata);
+    if (err) {
+        res = -err;
+    } else {
+        while (!startup_done)
+            pthread_cond_wait (&startup_cond, &startup_mutex);
+        res = startup_result;
+    }
+    pthread_mutex_unlock (&startup_mutex);
+
+    /* The worker no longer needs the path once it signals, even on success. */
+    (*env)->ReleaseStringUTFChars (env, config_path, tdata.path);
+    if (res == 0)
+        is_working = 1;
+    else if (!err)
+        pthread_join (work_thread, NULL);
 exit:
-    pthread_mutex_unlock (&mutex);
+    pthread_mutex_unlock (&service_mutex);
+    return res;
 }
 
 static void
 native_stop_service (JNIEnv *env, jobject thiz)
 {
-    pthread_mutex_lock (&mutex);
-
+    pthread_mutex_lock (&service_mutex);
     if (!is_working)
         goto exit;
 
@@ -145,7 +167,7 @@ native_stop_service (JNIEnv *env, jobject thiz)
 
     is_working = 0;
 exit:
-    pthread_mutex_unlock (&mutex);
+    pthread_mutex_unlock (&service_mutex);
 }
 
 static jlongArray
@@ -163,7 +185,6 @@ native_get_stats (JNIEnv *env, jobject thiz)
 
     res = (*env)->NewLongArray (env, 4);
     (*env)->SetLongArrayRegion (env, res, 0, 4, array);
-
     return res;
 }
 

@@ -58,6 +58,8 @@ static HevTaskMutex mutex;
 static HevTask *task_event;
 static HevTask *task_lwip_io;
 static HevTask *task_lwip_timer;
+static int event_task_registered;
+static int lwip_io_task_registered;
 static HevList session_set;
 
 static int
@@ -269,6 +271,15 @@ udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
 }
 
 static void
+event_task_unregister (void)
+{
+    if (event_task_registered) {
+        hev_task_del_fd (task_event, event_fds[0]);
+        event_task_registered = 0;
+    }
+}
+
+static void
 event_task_entry (void *data)
 {
     HevListNode *node;
@@ -276,9 +287,8 @@ event_task_entry (void *data)
 
     LOG_D ("socks5 tunnel event task run");
 
-    hev_task_add_fd (task_event, event_fds[0], POLLIN);
-
     hev_task_io_read (event_fds[0], &val, sizeof (val), NULL, NULL);
+    event_task_unregister ();
 
     run = 0;
     node = hev_list_first (&session_set);
@@ -291,7 +301,15 @@ event_task_entry (void *data)
 
     hev_task_join (task_lwip_io);
     hev_task_join (task_lwip_timer);
-    hev_task_del_fd (task_event, event_fds[0]);
+}
+
+static void
+lwip_io_task_unregister (void)
+{
+    if (lwip_io_task_registered) {
+        hev_tunnel_del_task (tun_fd, task_lwip_io);
+        lwip_io_task_registered = 0;
+    }
 }
 
 static void
@@ -300,8 +318,6 @@ lwip_io_task_entry (void *data)
     const unsigned int mtu = hev_config_get_tunnel_mtu ();
 
     LOG_D ("socks5 tunnel lwip task run");
-
-    hev_tunnel_add_task (tun_fd, task_lwip_io);
 
     for (; run;) {
         struct pbuf *buf;
@@ -319,7 +335,8 @@ lwip_io_task_entry (void *data)
         hev_task_mutex_unlock (&mutex);
     }
 
-    hev_tunnel_del_task (tun_fd, task_lwip_io);
+    /* The reactor can still run other tasks after this one returns. */
+    lwip_io_task_unregister ();
 }
 
 static void
@@ -444,8 +461,10 @@ gateway_init (void)
 {
     ip4_addr_t addr4, mask, gw;
     ip6_addr_t addr6;
+    struct tcp_pcb *listener;
 
-    netif_add_noaddr (&netif, NULL, netif_init_handler, ip_input);
+    if (!netif_add_noaddr (&netif, NULL, netif_init_handler, ip_input))
+        return -1;
 
     ip4_addr_set_loopback (&addr4);
     ip4_addr_set_any (&mask);
@@ -461,14 +480,23 @@ gateway_init (void)
     netif_set_flags (&netif, NETIF_FLAG_PRETEND_TCP);
 
     tcp = tcp_new_ip_type (IPADDR_TYPE_ANY);
+    if (!tcp)
+        return -1;
     tcp_bind_netif (tcp, &netif);
-    tcp_bind (tcp, NULL, 0);
-    tcp = tcp_listen (tcp);
+    if (tcp_bind (tcp, NULL, 0) != ERR_OK)
+        return -1;
+    listener = tcp_listen (tcp);
+    if (!listener)
+        return -1;
+    tcp = listener;
     tcp_accept (tcp, tcp_accept_handler);
 
     udp = udp_new_ip_type (IPADDR_TYPE_ANY);
+    if (!udp)
+        return -1;
     udp_bind_netif (udp, &netif);
-    udp_bind (udp, NULL, 0);
+    if (udp_bind (udp, NULL, 0) != ERR_OK)
+        return -1;
     udp_recv (udp, udp_recv_handler, NULL);
 
     return 0;
@@ -477,9 +505,16 @@ gateway_init (void)
 static void
 gateway_fini (void)
 {
-    udp_remove (udp);
-    tcp_close (tcp);
-    netif_remove (&netif);
+    if (udp) {
+        udp_remove (udp);
+        udp = NULL;
+    }
+    if (tcp) {
+        tcp_close (tcp);
+        tcp = NULL;
+    }
+    if (netif_default == &netif)
+        netif_remove (&netif);
 }
 
 static int
@@ -505,6 +540,11 @@ event_task_init (void)
         LOG_E ("socks5 tunnel task event");
         return -1;
     }
+    if (hev_task_add_fd (task_event, event_fds[0], POLLIN) < 0) {
+        LOG_E ("socks5 tunnel register event descriptor");
+        return -1;
+    }
+    event_task_registered = 1;
 
     return 0;
 }
@@ -513,6 +553,7 @@ static void
 event_task_fini (void)
 {
     if (task_event) {
+        event_task_unregister ();
         hev_task_unref (task_event);
         task_event = NULL;
     }
@@ -535,6 +576,11 @@ lwip_io_task_init (void)
         LOG_E ("socks5 tunnel task lwip");
         return -1;
     }
+    if (hev_tunnel_add_task (tun_fd, task_lwip_io) < 0) {
+        LOG_E ("socks5 tunnel register TUN descriptor");
+        return -1;
+    }
+    lwip_io_task_registered = 1;
     hev_task_set_priority (task_lwip_io, 1);
 
     return 0;
@@ -544,6 +590,7 @@ static void
 lwip_io_task_fini (void)
 {
     if (task_lwip_io) {
+        lwip_io_task_unregister ();
         hev_task_unref (task_lwip_io);
         task_lwip_io = NULL;
     }

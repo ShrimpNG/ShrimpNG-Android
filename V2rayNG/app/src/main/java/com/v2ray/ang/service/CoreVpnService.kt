@@ -23,6 +23,7 @@ import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.LOOPBACK
 import com.v2ray.ang.BuildConfig
+import com.v2ray.ang.R
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.contracts.Tun2SocksControl
 import com.v2ray.ang.core.CoreEngine
@@ -38,6 +39,7 @@ import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.root.RootLanSharing
 import com.v2ray.ang.util.FirewallTunnelSelection
 import com.v2ray.ang.util.LogUtil
+import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.MyContextWrapper
 import com.v2ray.ang.util.PackageUidResolver
 import com.v2ray.ang.util.Utils
@@ -239,7 +241,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             NotificationManager.showNotification(null)
             // Before the interface: its addresses and the hev tunnel depend on the core.
             CoreServiceManager.planEngine()
-            setupVpnService()
+            if (!setupVpnService()) return START_NOT_STICKY
             startService()
         }
         return START_STICKY
@@ -276,10 +278,9 @@ class CoreVpnService : VpnService(), ServiceControl {
 
     override fun prepareCoreReload(refresh: Boolean): Int {
         synchronized(lock) {
-            if (!isRunning) return -1
-            if (refresh) refreshInterface()
-            val vpnInterface = mInterface ?: return -1
-            return if (usesHevTun()) 0 else vpnInterface.fd
+            return prepareVpnCoreReload(isRunning, refresh, ::refreshInterface, { mInterface?.fd }, ::usesHevTun) { e ->
+                LogUtil.e(AppConfig.TAG, "StartCore-VPN: new interface could not be prepared", e)
+            }
         }
     }
 
@@ -350,7 +351,7 @@ class CoreVpnService : VpnService(), ServiceControl {
      * traffic over to the new one — and the old one is closed only once the core has moved off
      * it. If a new interface cannot be built, the current one is kept.
      */
-    private fun refreshInterface() {
+    private fun refreshInterface(): Boolean {
         val fresh = try {
             buildInterface()
         } catch (e: Exception) {
@@ -359,23 +360,26 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
         if (fresh == null) {
             LogUtil.w(AppConfig.TAG, "StartCore-VPN: keeping the current interface")
-            return
+            return false
         }
+        // Once establish() succeeds Android has switched to the new interface. Track both FDs
+        // before any further operation so the stop path can close them even if a helper fails.
+        retiredInterface?.let { closeQuietly(it) }
+        retiredInterface = mInterface
+        mInterface = fresh
         // A new interface starts with no underlying network; carry the current one over.
         lastUnderlyingNetwork?.let { setUnderlyingNetworks(arrayOf(it)) }
         lastKnownSsid = WifiSsidUtil.currentSsid(applicationContext)
 
         tun2SocksService?.stopTun2Socks()
         tun2SocksService = null
-        retiredInterface?.let { closeQuietly(it) }
-        retiredInterface = mInterface
-        mInterface = fresh
         runTun2socks()
 
         // Sharing reads its settings when it starts.
         RootLanSharing.stopClientSharing(this)
         RootLanSharing.startClientSharing(this, intoVpnTun = usesRynet())
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: interface rebuilt")
+        return true
     }
 
     override fun attachBaseContext(newBase: Context?) {
@@ -389,21 +393,29 @@ class CoreVpnService : VpnService(), ServiceControl {
      * Sets up the VPN service.
      * Prepares the VPN and configures it if preparation is successful.
      */
-    private fun setupVpnService() {
+    private fun setupVpnService(): Boolean {
         val prepare = prepare(this)
         if (prepare != null) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Permission not granted")
             stopSelf()
-            return
+            return false
         }
 
         if (configureVpnService() != true) {
             LogUtil.e(AppConfig.TAG, "StartCore-VPN: Configuration failed")
             stopSelf()
-            return
+            return false
         }
 
-        runTun2socks()
+        return try {
+            runTun2socks()
+            true
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to start the tunnel", e)
+            MessageUtil.sendMsg2UI(this, AppConfig.MSG_STATE_START_FAILURE, getString(R.string.toast_services_failure))
+            stopAllService()
+            false
+        }
     }
 
     /**
@@ -614,19 +626,18 @@ class CoreVpnService : VpnService(), ServiceControl {
      * Starts the tun2socks process with the appropriate parameters.
      */
     private fun runTun2socks() {
-        val vpnInterface = mInterface
-        if (usesHevTun() && vpnInterface != null) {
+        if (!usesHevTun()) return
+        try {
             tun2SocksService = TProxyService(
                 context = applicationContext,
-                vpnInterface = vpnInterface,
+                vpnInterface = checkNotNull(mInterface),
                 isRunningProvider = { isRunning },
                 restartCallback = { runTun2socks() }
-            )
-        } else {
-            tun2SocksService = null
+            ).also { it.startTun2Socks() }
+        } catch (e: LinkageError) {
+            // Treat a missing or incompatible library like any other failed tunnel start.
+            throw IllegalStateException("Could not load the HEV tunnel", e)
         }
-
-        tun2SocksService?.startTun2Socks()
     }
 
     private fun closeQuietly(pfd: ParcelFileDescriptor) {
@@ -696,4 +707,25 @@ class CoreVpnService : VpnService(), ServiceControl {
             RootLanSharing.stopClientSharing(this)
         }
     }
+}
+
+internal fun prepareVpnCoreReload(
+    running: Boolean,
+    refresh: Boolean,
+    refreshInterface: () -> Boolean,
+    interfaceFd: () -> Int?,
+    usesHev: () -> Boolean,
+    onFailure: (Exception) -> Unit = {},
+): Int {
+    if (!running) return -1
+    if (refresh) {
+        try {
+            if (!refreshInterface()) return ServiceControl.RELOAD_INTERFACE_FAILED
+        } catch (e: Exception) {
+            onFailure(e)
+            return ServiceControl.RELOAD_INTERFACE_BROKEN
+        }
+    }
+    val fd = interfaceFd() ?: return -1
+    return if (usesHev()) 0 else fd
 }

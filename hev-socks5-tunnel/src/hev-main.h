@@ -44,6 +44,12 @@ int hev_socks5_tunnel_main (const char *config_path, int tun_fd);
  */
 int hev_socks5_tunnel_main_from_file (const char *config_path, int tun_fd);
 
+#ifdef ANDROID
+/* Notify JNI once the descriptors and tasks are ready, before the blocking run loop. */
+int hev_socks5_tunnel_main_from_file_ready (const char *config_path, int tun_fd,
+                                           void (*ready) (void));
+#endif
+
 /**
  * hev_socks5_tunnel_main_from_str:
  * @config_str: string config

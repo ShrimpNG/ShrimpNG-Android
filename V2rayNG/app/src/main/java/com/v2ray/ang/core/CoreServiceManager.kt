@@ -925,32 +925,52 @@ object CoreServiceManager {
                 return
             }
         }
+        val dialerAddr = browserDialerAddressFor(config)
         var rebuilt = refresh || next != engine || planned.runsHev != runsHev()
+        val previousTunnel = tunnel
         tunnel = planned
         var tunFd = control.prepareCoreReload(rebuilt)
+        if (tunFd == ServiceControl.RELOAD_INTERFACE_FAILED) {
+            synchronized(coreLock) {
+                if (generation == stopGeneration && tunnel === planned) tunnel = previousTunnel
+            }
+            LogUtil.w(AppConfig.TAG, "Restart ($reason): VPN interface rebuild failed, keeping the running core")
+            return
+        }
+        if (tunFd == ServiceControl.RELOAD_INTERFACE_BROKEN) {
+            failCoreReload(control, service, reason, service.getString(R.string.toast_services_failure), generation)
+            return
+        }
         if (tunFd < 0) {
             LogUtil.i(AppConfig.TAG, "Restart ($reason): the service is stopping, nothing to reload")
             return
         }
-        val dialerAddr = browserDialerAddressFor(config)
-
         var error = swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = true)
         if (error != null && error != SWAP_ABORTED && engine == CoreEngine.Kind.RYNET) {
             // ryNet would not take it: the same server on Xray, on an interface built for Xray.
-            CoreEngine.reject(guid, error)
-            planned = XrayTunnel.plan(CoreEngine.Kind.XRAY)
-            result = CoreConfigManager.getV2rayConfigForCore(service, guid, planned)
-            tunnel = planned
-            rebuilt = true
-            tunFd = control.prepareCoreReload(true)
-            if (tunFd < 0) {
-                LogUtil.i(AppConfig.TAG, "Restart ($reason): the service is stopping, nothing to reload")
+            try {
+                CoreEngine.reject(guid, error)
+                planned = XrayTunnel.plan(CoreEngine.Kind.XRAY)
+                result = CoreConfigManager.getV2rayConfigForCore(service, guid, planned)
+                tunnel = planned
+                rebuilt = true
+                tunFd = control.prepareCoreReload(true)
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Restart ($reason): Xray fallback setup failed", e)
+                failCoreReload(control, service, reason, service.getString(R.string.toast_services_failure), generation)
                 return
             }
-            error = if (result.status) swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = false)
-                else result.errorMessage.ifBlank { "Xray config rebuild failed" }
+            if (tunFd == ServiceControl.RELOAD_INTERFACE_FAILED || tunFd == ServiceControl.RELOAD_INTERFACE_BROKEN) {
+                error = service.getString(R.string.toast_services_failure)
+            } else if (tunFd < 0) {
+                LogUtil.i(AppConfig.TAG, "Restart ($reason): the service is stopping, nothing to reload")
+                return
+            } else {
+                error = if (result.status) swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = false)
+                    else result.errorMessage.ifBlank { "Xray config rebuild failed" }
+            }
         }
-        if (result.status && error != null && error != SWAP_ABORTED) {
+        if (tunFd >= 0 && result.status && error != null && error != SWAP_ABORTED) {
             LogUtil.w(AppConfig.TAG, "Restart ($reason): core did not come back ($error), trying once more")
             Thread.sleep(RESTART_RETRY_DELAY_MS)
             error = swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = false)
@@ -960,11 +980,7 @@ object CoreServiceManager {
             return
         }
         if (error != null) {
-            // A tunnel with no core behind it is worse than no tunnel: the icon says connected and
-            // nothing moves. Take it down with the reason, as a failed start would.
-            LogUtil.e(AppConfig.TAG, "Restart ($reason): core did not come back: $error")
-            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, error)
-            mainHandler.post { control.stopService() }
+            failCoreReload(control, service, reason, error, generation)
             return
         }
 
@@ -999,6 +1015,14 @@ object CoreServiceManager {
         LogUtil.i(AppConfig.TAG, "Restart ($reason): core reloaded in place for ${config.remarks}")
     }
 
+    private fun failCoreReload(control: ServiceControl, service: Service, reason: String, error: String, generation: Int) {
+        if (generation != stopGeneration) return
+        // A tunnel without a working core must not keep reporting a connection.
+        LogUtil.e(AppConfig.TAG, "Restart ($reason): core did not come back: $error")
+        MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, error)
+        mainHandler.post { if (generation == stopGeneration) control.stopService() }
+    }
+
     private const val SWAP_ABORTED = "aborted"
 
     /**
@@ -1018,8 +1042,8 @@ object CoreServiceManager {
                     LogUtil.e(AppConfig.TAG, "Restart: stopping the old core failed", e)
                 }
             }
-            CoreNativeManager.reconcileBrowserDialer(dialerAddr)
             return try {
+                CoreNativeManager.reconcileBrowserDialer(dialerAddr)
                 if (engine == CoreEngine.Kind.RYNET) {
                     val service = serviceControl?.get()?.getService() ?: return "no service"
                     val fd = rynetTunFor(service, tunFd) ?: return "no tun for ryNet"

@@ -3,6 +3,11 @@ package com.v2ray.ang.contracts
 import android.app.Service
 
 interface ServiceControl {
+    companion object {
+        const val RELOAD_INTERFACE_FAILED = -2
+        const val RELOAD_INTERFACE_BROKEN = -3
+    }
+
     /**
      * Gets the service instance.
      * @return The service instance.
@@ -36,7 +41,9 @@ interface ServiceControl {
      *   (the VPN interface, the tunnel helper, the root rules), because the user changed them.
      *   Without it everything the service owns stays exactly as it is.
      * @return the tun fd for the new core, 0 when the core reads no tun, or -1 when the service is
-     *   no longer running and there is nothing to reload.
+     *   no longer running. [RELOAD_INTERFACE_FAILED] means the old interface was kept and must
+     *   not be used by the new core. [RELOAD_INTERFACE_BROKEN] means the interface changed but
+     *   could not be made usable; the VPN must stop rather than report a working connection.
      */
     fun prepareCoreReload(refresh: Boolean): Int = 0
 
