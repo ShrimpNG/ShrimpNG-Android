@@ -2,8 +2,10 @@ package com.v2ray.ang.service
 
 import android.annotation.SuppressLint
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -17,6 +19,7 @@ import android.os.StrictMode
 import android.system.OsConstants
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.LOOPBACK
 import com.v2ray.ang.BuildConfig
@@ -30,11 +33,13 @@ import com.v2ray.ang.handler.ConnectionLogRecorder
 import com.v2ray.ang.handler.FirewallManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
+import com.v2ray.ang.handler.RoutingDefaults
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.root.RootLanSharing
 import com.v2ray.ang.util.FirewallTunnelSelection
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.MyContextWrapper
+import com.v2ray.ang.util.PackageUidResolver
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.util.WifiSsidUtil
 import com.v2ray.ang.util.WireguardRoutes
@@ -163,12 +168,29 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
     }
 
+    private val appChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!isRunning || intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            val name = intent.data?.schemeSpecificPart ?: return
+            if (!RoutingDefaults.perAppEnabled() || !RoutingDefaults.bypassApps() ||
+                name !in RoutingDefaults.selectedPackages(context) || name in FirewallManager.packagesRequiringTunnel()
+            ) return
+            // The active Builder only knew about packages installed when it built the interface.
+            CoreServiceManager.requestRestart("VPN app installed or removed", refresh = true)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service created")
         val policy = StrictMode.ThreadPolicy.Builder().permitAll().build()
         StrictMode.setThreadPolicy(policy)
         CoreServiceManager.serviceControl = SoftReference(this)
+        ContextCompat.registerReceiver(this, appChanges, IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onRevoke() {
@@ -182,6 +204,7 @@ class CoreVpnService : VpnService(), ServiceControl {
 //    }
 
     override fun onDestroy() {
+        unregisterReceiver(appChanges)
         super.onDestroy()
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service destroyed")
 
@@ -549,41 +572,41 @@ class CoreVpnService : VpnService(), ServiceControl {
      */
     private fun configurePerAppProxy(builder: Builder) {
         val selfPackageName = BuildConfig.APPLICATION_ID
-
-        // If per-app proxy is not enabled, disallow the VPN service's own package and return
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY) == false) {
+        val apps = if (RoutingDefaults.perAppEnabled()) RoutingDefaults.selectedPackages(this) else emptySet()
+        if (apps.isEmpty()) {
             builder.addDisallowedApplication(selfPackageName)
             return
         }
 
-        // If no apps are selected, disallow the VPN service's own package and return
-        val apps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
-        if (apps.isNullOrEmpty()) {
-            builder.addDisallowedApplication(selfPackageName)
-            return
-        }
-
-        val bypassApps = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS)
+        val bypassApps = RoutingDefaults.bypassApps()
         val firewallApps = FirewallManager.packagesRequiringTunnel()
         // A package cannot be filtered after Android routes it around the VPN. Preserve the
         // user's saved selection and apply firewall requirements only to this Builder instance.
-        val effectiveApps = FirewallTunnelSelection.apply(apps, bypassApps, firewallApps)
-        // Handle the VPN service's own package according to the mode
-        if (bypassApps) effectiveApps.add(selfPackageName) else effectiveApps.remove(selfPackageName)
+        val effectiveApps = if (bypassApps) {
+            FirewallTunnelSelection.disallowedVpnApps(
+                apps, firewallApps, PackageUidResolver.installedUidByPackage(this).keys, selfPackageName,
+            )
+        } else {
+            FirewallTunnelSelection.apply(apps, bypassMode = false, firewallApps) - selfPackageName
+        }
 
+        var added = false
         effectiveApps.forEach {
             try {
                 if (bypassApps) {
-                    // In bypass mode, disallow the selected apps
                     builder.addDisallowedApplication(it)
                 } else {
-                    // In proxy mode, only allow the selected apps
                     builder.addAllowedApplication(it)
                 }
+                added = true
             } catch (e: PackageManager.NameNotFoundException) {
-                LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to configure app", e)
+                if (it == selfPackageName) throw e
+                // In bypass mode a package may have disappeared since the installed-app snapshot.
+                if (!bypassApps) LogUtil.e(AppConfig.TAG, "StartCore-VPN: Failed to configure app", e)
             }
         }
+        // With no successful allow-list additions Android would include the VPN app as well.
+        if (!added) builder.addDisallowedApplication(selfPackageName)
     }
 
     /**

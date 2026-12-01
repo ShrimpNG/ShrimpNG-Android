@@ -1,66 +1,97 @@
 package com.v2ray.ang.ui
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.Menu
 import android.view.MenuItem
 import androidx.activity.viewModels
 import androidx.appcompat.widget.SearchView
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.ANG_PACKAGE
 import com.v2ray.ang.R
 import com.v2ray.ang.databinding.ActivityBypassListBinding
 import com.v2ray.ang.dto.AppInfo
 import com.v2ray.ang.dto.UrlContentRequest
+import com.v2ray.ang.extension.listenForPackageChanges
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.extension.v2RayApplication
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.RoutingDefaults
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.ui.widget.SegmentedTiles
+import com.v2ray.ang.util.AppListPresentation
 import com.v2ray.ang.util.AppManagerUtil
 import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.viewmodel.PerAppProxyViewModel
-import com.v2ray.ang.ui.widget.SegmentedTiles
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.v2ray.ang.util.AppListPresentation
 
 class PerAppProxyActivity : BaseActivity() {
+    private companion object {
+        const val STATE_RUSSIAN_APPS = "russian_apps"
+        const val STATE_SHOW_NOT_INSTALLED = "show_not_installed"
+    }
+
     private val binding by lazy { ActivityBypassListBinding.inflate(layoutInflater) }
 
     private var adapter: AppSelectorAdapter? = null
     private var appsAll: List<AppInfo>? = null
-    private val viewModel: PerAppProxyViewModel by viewModels()
+    private var russianPackages: Set<String> = emptySet()
+    private var packageReceiver: BroadcastReceiver? = null
+    private var appListJob: Job? = null
+    private val viewModel: PerAppProxyViewModel by viewModels {
+        val app = applicationContext
+        viewModelFactory {
+            initializer {
+                PerAppProxyViewModel(RoutingDefaults.selectedPackages(app)) { selection ->
+                    if (RoutingDefaults.saveSelectedPackages(app, selection)) {
+                        SettingsChangeManager.makeRestartService()
+                    }
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentViewWithToolbar(binding.root, showHomeAsUp = true, title = getString(R.string.per_app_proxy_settings))
 
         query = savedInstanceState?.getString("query").orEmpty()
+        binding.chipRussianApps.isChecked = savedInstanceState?.getBoolean(STATE_RUSSIAN_APPS) == true
+        binding.chipShowNotInstalled.isChecked = savedInstanceState?.getBoolean(STATE_SHOW_NOT_INSTALLED) == true
         initList()
 
         // Two tiles of one group; the whole tile toggles its switch, as on the settings screens.
         binding.containerPerAppProxy.background = SegmentedTiles.background(binding.containerPerAppProxy, first = true, last = false)
         binding.containerBypassApps.background = SegmentedTiles.background(binding.containerBypassApps, first = false, last = true)
 
-        binding.switchPerAppProxy.isChecked = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false)
+        binding.switchPerAppProxy.isChecked = RoutingDefaults.perAppEnabled()
         binding.switchPerAppProxy.setOnCheckedChangeListener { _, isChecked ->
             MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, isChecked)
             SettingsChangeManager.makeRestartService()
         }
         binding.containerPerAppProxy.setOnClickListener { binding.switchPerAppProxy.toggle() }
 
-        binding.switchBypassApps.isChecked = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS, false)
+        binding.switchBypassApps.isChecked = RoutingDefaults.bypassApps()
         binding.switchBypassApps.setOnCheckedChangeListener { _, isChecked ->
             MmkvManager.encodeSettings(AppConfig.PREF_BYPASS_APPS, isChecked)
+            viewModel.loadSelection(RoutingDefaults.selectedPackages(applicationContext))
             SettingsChangeManager.makeRestartService()
             renderBypassSummary(isChecked)
+            applyView()
         }
         renderBypassSummary(binding.switchBypassApps.isChecked)
         binding.containerBypassApps.setOnClickListener { binding.switchBypassApps.toggle() }
@@ -75,6 +106,8 @@ class PerAppProxyActivity : BaseActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("query", query)
+        outState.putBoolean(STATE_RUSSIAN_APPS, binding.chipRussianApps.isChecked)
+        outState.putBoolean(STATE_SHOW_NOT_INSTALLED, binding.chipShowNotInstalled.isChecked)
         super.onSaveInstanceState(outState)
     }
 
@@ -101,15 +134,39 @@ class PerAppProxyActivity : BaseActivity() {
             MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_SHOW_SYSTEM, checked)
             applyView()
         }
+        binding.chipShowNotInstalled.isVisible = binding.chipRussianApps.isChecked
+        binding.chipRussianApps.setOnCheckedChangeListener { _, checked ->
+            binding.chipShowNotInstalled.isVisible = checked
+            applyView()
+        }
+        binding.chipShowNotInstalled.setOnCheckedChangeListener { _, _ -> applyView() }
 
         showLoading()
-        lifecycleScope.launch {
+        packageReceiver = listenForPackageChanges(onetime = false) { loadApps() }
+        loadApps()
+    }
+
+    override fun onDestroy() {
+        packageReceiver?.let(::unregisterReceiver)
+        super.onDestroy()
+    }
+
+    private fun loadApps() {
+        appListJob?.cancel()
+        appListJob = lifecycleScope.launch {
             try {
-                appsAll = withContext(Dispatchers.IO) { AppManagerUtil.loadNetworkAppList(this@PerAppProxyActivity) }
+                val (apps, preset) = withContext(Dispatchers.IO) {
+                    AppManagerUtil.loadNetworkAppList(this@PerAppProxyActivity) to
+                        RoutingDefaults.russianPackages(this@PerAppProxyActivity)
+                }
+                appsAll = apps
+                russianPackages = preset
                 applyView()
+                hideLoading()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 LogUtil.e(ANG_PACKAGE, "Error loading apps", e)
-            } finally {
                 hideLoading()
             }
         }
@@ -118,14 +175,22 @@ class PerAppProxyActivity : BaseActivity() {
     /** Re-sort on filter changes, not on each tick: keep the touched row under the finger. */
     private fun applyView() {
         val all = appsAll ?: return
-        adapter?.submitList(AppListPresentation.display(all, viewModel.getAll(),
-            binding.chipShowSystem.isChecked, binding.chipSelectedFirst.isChecked, query))
+        adapter?.submitList(AppListPresentation.display(
+            apps = all,
+            selected = viewModel.getAll(),
+            showSystem = binding.chipShowSystem.isChecked,
+            selectedFirst = binding.chipSelectedFirst.isChecked,
+            query = query,
+            presetPackages = russianPackages.takeIf { binding.chipRussianApps.isChecked },
+            showMissingPreset = binding.chipShowNotInstalled.isChecked,
+        ))
         updateAppsLabel()
     }
 
     private fun updateAppsLabel() {
+        val visibleApps = adapter?.apps.orEmpty()
         binding.tvAppsLabel.text = getString(R.string.per_app_apps_label_selection,
-            adapter?.apps?.size ?: 0, viewModel.getAll().size)
+            visibleApps.size, visibleApps.count { viewModel.contains(it.packageName) })
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -200,9 +265,7 @@ class PerAppProxyActivity : BaseActivity() {
 
     private fun invertSelection() {
         adapter?.let { adapter ->
-            adapter.apps.forEach { app ->
-                viewModel.toggle(app.packageName)
-            }
+            viewModel.invert(adapter.apps.mapTo(HashSet()) { it.packageName })
             refreshData()
         }
     }

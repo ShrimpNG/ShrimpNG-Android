@@ -114,6 +114,13 @@
             app:singleLine="false">
 
             <com.google.android.material.chip.Chip
+                android:id="@+id/chip_show_system"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/per_app_chip_show_system" />
+
+            <com.google.android.material.chip.Chip
                 android:id="@+id/chip_selected_first"
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
@@ -121,11 +128,21 @@
                 android:text="@string/per_app_chip_selected_first" />
 
             <com.google.android.material.chip.Chip
-                android:id="@+id/chip_show_system"
+                android:id="@+id/chip_russian_apps"
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/per_app_chip_show_system" />
+                android:saveEnabled="false"
+                android:text="@string/per_app_chip_russian_apps" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chip_show_not_installed"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:saveEnabled="false"
+                android:text="@string/per_app_chip_show_not_installed"
+                android:visibility="gone" />
         </com.google.android.material.chip.ChipGroup>
 
     </LinearLayout>

@@ -5,6 +5,7 @@ import android.os.Process
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.core.RynetCore
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.RoutingDefaults
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.root.RootProxyManager.TABLE
 import com.v2ray.ang.root.RootProxyManager.TUN
@@ -183,11 +184,10 @@ object RootProxyManager {
         val corePid = Process.myPid()
 
         // Per-app proxy/bypass (mirrors what VpnService does via allowed/disallowed apps).
-        val perAppEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY)
-        val bypassApps = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS)
+        val perAppEnabled = captureDeviceTraffic && RoutingDefaults.perAppEnabled()
+        val bypassApps = perAppEnabled && RoutingDefaults.bypassApps()
         val selectedUids = if (perAppEnabled) {
-            val pkgs = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)?.toList().orEmpty()
-            if (pkgs.isNotEmpty()) PackageUidResolver.packageNamesToUids(context, pkgs) else emptyList()
+            PackageUidResolver.uidsForInstalledPackages(context, RoutingDefaults.selectedPackages(context)).map(Int::toString)
         } else {
             emptyList()
         }

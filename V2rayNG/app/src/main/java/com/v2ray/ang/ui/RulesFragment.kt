@@ -1,17 +1,18 @@
 package com.v2ray.ang.ui
 
-import java.util.Locale
-import com.v2ray.ang.databinding.ItemQuickFilterTileBinding
-import com.google.android.material.color.MaterialColors
-import com.google.android.material.card.MaterialCardView
-import androidx.core.view.ViewCompat
-import androidx.annotation.DrawableRes
-import android.widget.TextView
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -19,37 +20,58 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
+import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
+import androidx.annotation.DrawableRes
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.contracts.BaseAdapterListener
 import com.v2ray.ang.core.CoreEngine
 import com.v2ray.ang.databinding.FragmentRulesBinding
+import com.v2ray.ang.databinding.ItemQuickFilterTileBinding
+import com.v2ray.ang.enums.EConfigType
+import com.v2ray.ang.extension.listenForPackageChanges
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.FirewallManager
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.RoutingDefaults
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.helper.SimpleItemTouchHelperCallback
+import com.v2ray.ang.ui.SimpleRulesPresentation.AppMode
+import com.v2ray.ang.ui.SimpleRulesPresentation.AppOutcome
+import com.v2ray.ang.ui.SimpleRulesPresentation.ApplyStatus
+import com.v2ray.ang.ui.SimpleRulesPresentation.EntryKind
+import com.v2ray.ang.ui.SimpleRulesPresentation.SiteMode
+import com.v2ray.ang.ui.SimpleRulesPresentation.SiteOutcome
 import com.v2ray.ang.util.GeoTagReader
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
+import com.v2ray.ang.util.PackageUidResolver
 import com.v2ray.ang.util.Utils
+import com.v2ray.ang.util.WifiSsidUtil
 import com.v2ray.ang.viewmodel.RoutingSettingsViewModel
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -70,13 +92,23 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
     }
 
     private val simpleDomains = mutableListOf<String>()
+    private var readyListsExpanded = false
+    private var otherExpanded = false
+    private var appSelectionCountJob: Job? = null
+    private var packageReceiver: BroadcastReceiver? = null
+    private var networkMonitor: ConnectivityManager? = null
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = renderConnectionNotices()
+        override fun onLost(network: Network) = renderConnectionNotices()
+    }
     private val requestWifiSsidPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             maybeRequestBackgroundLocation()
         } else {
-            binding.switchTrustedWifi.isChecked = false
+            if (view != null) binding.switchTrustedWifi.isChecked = false
             ownerActivity.toast(R.string.toast_permission_denied)
         }
+        renderConnectionNotices()
     }
 
     // Android only shows "Allow all the time" as an option once ACCESS_BACKGROUND_LOCATION is
@@ -86,6 +118,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         if (!granted) {
             ownerActivity.toast(R.string.routing_trusted_wifi_background_location_hint)
         }
+        renderConnectionNotices()
     }
 
     override fun inflateBinding(inflater: LayoutInflater, container: ViewGroup?) =
@@ -110,6 +143,12 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         setupUiModeToggle()
         setupSimpleMode()
         setupSimpleModeApps()
+        ownerActivity.mainViewModel.isRunning.observe(viewLifecycleOwner) { renderConnectionNotices() }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                SettingsChangeManager.restartServicePending.collect { renderConnectionNotices() }
+            }
+        }
 
         binding.fabAddRule.setOnClickListener {
             openRuleEditor(Intent(ownerActivity, RoutingEditActivity::class.java))
@@ -177,7 +216,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
 
     private fun maybeRequestBackgroundLocation() {
         // Before Android 10 there is no separate background grant: fine location covers it.
-        if (android.os.Build.VERSION.SDK_INT < 29) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val hasBackground = ContextCompat.checkSelfPermission(
             ownerActivity, Manifest.permission.ACCESS_BACKGROUND_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
@@ -192,9 +231,8 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
 
     /**
      * Simple mode (a friendly proxy-all/proxy-selected/bypass-selected choice) and Expert mode
-     * (the free-form rule list below) share the same Xray routing engine — this toggle just
-     * swaps which UI builds the routing rules. Defaults to Expert so existing users/rules are
-     * unaffected until they opt into Simple mode themselves.
+     * (the free-form rule list below) use the same underlying router. This toggle keeps the
+     * existing saved mode and the current default (Simple when no mode has been saved).
      */
     private fun setupUiModeToggle() {
         val isSimple = MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_UI_MODE) != AppConfig.ROUTING_UI_MODE_EXPERT
@@ -218,26 +256,22 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         binding.layoutExpertMode.visibility = if (simple) View.GONE else View.VISIBLE
         // Add/import/export rule actions only apply to Expert mode's free-form rule list.
         binding.fabAddRule.visibility = if (simple) View.GONE else View.VISIBLE
+        if (simple) renderConnectionNotices()
     }
 
     private fun setupSimpleMode() {
         simpleDomains.clear()
         simpleDomains.addAll(
-            MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_SIMPLE_DOMAINS)
-                ?.split(",", "\n")
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                .orEmpty()
+            SimpleRulesPresentation.entries(MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_SIMPLE_DOMAINS))
         )
         renderDomainChips()
         setupDomainAutocomplete()
-        // Ready-scenario switches must be wired (value loaded + listener attached) before the
-        // mode summary's initial bind, since that bind may need to force one of them off+persist.
         setupReadyScenarios()
-        setupModeSummary()
-        setupSimpleTabs()
         setupQuickChips()
-        setupGeoFilesTab()
+        setupDisclosures()
+        setupGeoFiles()
+        binding.layoutSimpleModeSummary.setOnClickListener { showModePickerDialog() }
+        renderSitesSummary()
 
         binding.btnAddDomain.setOnClickListener { addDomainFromInput() }
         binding.etSimpleDomainInput.setOnEditorActionListener { _, actionId, event ->
@@ -259,9 +293,13 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
     }
 
     private fun addDomainFromInput() {
-        val value = binding.etSimpleDomainInput.text?.toString()?.trim().orEmpty()
-        if (value.isEmpty()) return
-        if (simpleDomains.add(value)) onDomainsChanged()
+        val entries = SimpleRulesPresentation.entries(binding.etSimpleDomainInput.text?.toString())
+        if (entries.isEmpty()) return
+        val added = entries.distinct().filterNot(simpleDomains::contains)
+        if (added.isNotEmpty()) {
+            simpleDomains.addAll(added)
+            onDomainsChanged()
+        }
         binding.etSimpleDomainInput.text = null
     }
 
@@ -270,7 +308,14 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         simpleDomains.forEach { domain ->
             val chip = LayoutInflater.from(ownerActivity)
                 .inflate(R.layout.item_chip_domain_rule, binding.chipGroupSimpleDomains, false) as Chip
-            chip.text = domain
+            val kind = when (SimpleRulesPresentation.entryKind(domain)) {
+                EntryKind.DOMAIN -> R.string.routing_simple_v2_entry_domain
+                EntryKind.DOMAIN_LIST -> R.string.routing_simple_v2_entry_domain_list
+                EntryKind.IP_LIST -> R.string.routing_simple_v2_entry_ip_list
+                EntryKind.IP -> R.string.routing_simple_v2_entry_ip
+                EntryKind.PATTERN -> R.string.routing_simple_v2_entry_pattern
+            }
+            chip.text = getString(R.string.routing_simple_v2_entry_format, quickEntryLabel(domain) ?: domain, getString(kind))
             chip.setOnCloseIconClickListener {
                 simpleDomains.remove(domain)
                 onDomainsChanged()
@@ -285,86 +330,110 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         SettingsChangeManager.makeRestartService()
         renderDomainChips()
         syncQuickChipsChecked()
+        renderSitesSummary()
     }
 
-    /**
-     * Mode picker — an expandable summary card (title/subtitle/info banner) that opens a
-     * 3-choice dialog, instead of a permanent radio group, matching the reference client's
-     * "Routing" header. Persists immediately on choice.
-     */
-    private fun setupModeSummary() {
-        applyModeSummary(currentSimpleMode())
-        binding.layoutSimpleModeSummary.setOnClickListener { showModePickerDialog() }
+    private fun currentSimpleMode(): SiteMode = when (RoutingDefaults.sitesMode()) {
+        AppConfig.ROUTING_MODE_PROXY_ALL -> SiteMode.ALL
+        AppConfig.ROUTING_MODE_PROXY_SELECTED -> SiteMode.ONLY
+        else -> SiteMode.EXCLUDE
     }
-
-    private fun currentSimpleMode(): String =
-        MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_SIMPLE_MODE) ?: AppConfig.ROUTING_MODE_PROXY_ALL
 
     private fun showModePickerDialog() {
-        val modes = listOf(
-            AppConfig.ROUTING_MODE_PROXY_ALL,
-            AppConfig.ROUTING_MODE_PROXY_SELECTED,
-            AppConfig.ROUTING_MODE_BYPASS_SELECTED,
-        )
+        val modes = SiteMode.entries
         val labels = modes.map { modeTitle(it) }.toTypedArray()
-        val currentIndex = modes.indexOf(currentSimpleMode()).coerceAtLeast(0)
         MaterialAlertDialogBuilder(ownerActivity)
-            .setSingleChoiceItems(labels, currentIndex) { dialog, which ->
-                MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_SIMPLE_MODE, modes[which])
-                SettingsChangeManager.makeRestartService()
-                applyModeSummary(modes[which])
+            .setTitle(R.string.routing_simple_mode_title)
+            .setSingleChoiceItems(labels, currentSimpleMode().ordinal) { dialog, which ->
+                val picked = modes[which]
+                if (picked != currentSimpleMode()) {
+                    val value = when (picked) {
+                        SiteMode.ALL -> AppConfig.ROUTING_MODE_PROXY_ALL
+                        SiteMode.ONLY -> AppConfig.ROUTING_MODE_PROXY_SELECTED
+                        SiteMode.EXCLUDE -> AppConfig.ROUTING_MODE_BYPASS_SELECTED
+                    }
+                    MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_SIMPLE_MODE, value)
+                    SettingsChangeManager.makeRestartService()
+                    renderSitesSummary()
+                }
                 dialog.dismiss()
             }
             .show()
     }
 
-    private fun modeTitle(mode: String): String = when (mode) {
-        AppConfig.ROUTING_MODE_PROXY_SELECTED -> getString(R.string.routing_simple_mode_proxy_selected)
-        AppConfig.ROUTING_MODE_BYPASS_SELECTED -> getString(R.string.routing_simple_mode_bypass_selected)
-        else -> getString(R.string.routing_simple_mode_proxy_all)
+    private fun modeTitle(mode: SiteMode): String = when (mode) {
+        SiteMode.ALL -> getString(R.string.routing_simple_mode_proxy_all)
+        SiteMode.ONLY -> getString(R.string.routing_simple_mode_proxy_selected)
+        SiteMode.EXCLUDE -> getString(R.string.routing_simple_mode_bypass_selected)
     }
 
-    private fun modeInfo(mode: String): String = when (mode) {
-        AppConfig.ROUTING_MODE_PROXY_SELECTED -> getString(R.string.routing_simple_mode_info_proxy_selected)
-        AppConfig.ROUTING_MODE_BYPASS_SELECTED -> getString(R.string.routing_simple_mode_info_bypass_selected)
-        else -> getString(R.string.routing_simple_mode_info_proxy_all)
-    }
-
-    private fun applyModeSummary(mode: String) {
+    private fun renderSitesSummary() {
+        val mode = currentSimpleMode()
+        val model = SimpleRulesPresentation.sites(
+            mode, simpleDomains.isNotEmpty(), binding.switchScenarioRuDirect.isChecked, binding.switchScenarioVpnServices.isChecked,
+        )
+        val summary = when (model.outcome) {
+            SiteOutcome.ALL -> R.string.routing_simple_v2_sites_all
+            SiteOutcome.ALL_EXCEPT_RU -> R.string.routing_simple_v2_sites_all_except_ru
+            SiteOutcome.ONLY_EMPTY -> R.string.routing_simple_v2_sites_only_empty
+            SiteOutcome.ONLY_FOREIGN -> R.string.routing_simple_v2_sites_only_foreign
+            SiteOutcome.ONLY_ENTRIES -> R.string.routing_simple_v2_sites_only
+            SiteOutcome.EXCLUDE_EMPTY -> R.string.routing_simple_v2_sites_exclude_empty
+            SiteOutcome.EXCLUDE_EMPTY_RU -> R.string.routing_simple_v2_sites_exclude_empty_ru
+            SiteOutcome.EXCLUDE_ENTRIES -> R.string.routing_simple_v2_sites_exclude
+        }
+        val providerRouting = MmkvManager.getSelectServer()?.let(MmkvManager::decodeServerConfig)?.configType == EConfigType.CUSTOM
+        val emptyWarning = model.outcome == SiteOutcome.ONLY_EMPTY
         binding.tvSimpleModeTitle.text = modeTitle(mode)
-        binding.tvSimpleModeSubtitle.text = modeInfo(mode)
-        binding.tvSimpleModeInfo.text = modeInfo(mode)
-        applyVpnServicesScenarioAvailability(mode)
-    }
+        binding.tvSimpleModeSubtitle.setText(summary)
+        binding.tvSimpleModeSubtitle.isVisible = !providerRouting && !emptyWarning
+        binding.tvSimpleModeInfo.setText(if (providerRouting) R.string.routing_simple_v2_sites_custom_profile else summary)
+        binding.tvSimpleModeInfo.isVisible = providerRouting || emptyWarning
+        binding.layoutSimpleDomainEditor.isVisible = model.showEntries
+        binding.chipGroupSimpleDomains.isVisible = model.showEntries && simpleDomains.isNotEmpty()
+        if (binding.groupQuickFilters.isVisible != model.showEntries) {
+            binding.groupQuickFilters.isVisible = model.showEntries
+            applyQuickFilterExpandedState(animate = false)
+        }
 
-    /**
-     * "Foreign services via VPN" only makes sense paired with "Only selected sites through the
-     * proxy" — in the other two modes the general rule already routes everything (or everything
-     * but a bypass list) through the proxy, so the scenario would be redundant at best. Disabling
-     * it (and forcing it off) outside that mode avoids a confusing "it's on but seems to do
-     * nothing new" state.
-     */
-    private fun applyVpnServicesScenarioAvailability(mode: String) {
-        val available = mode == AppConfig.ROUTING_MODE_PROXY_SELECTED
-        binding.switchScenarioVpnServices.isEnabled = available
-        if (!available && binding.switchScenarioVpnServices.isChecked) {
-            binding.switchScenarioVpnServices.isChecked = false
+        // The switch and its label form a single row in the Ready lists panel.
+        val foreignSwitch = binding.switchScenarioVpnServices
+        (foreignSwitch.parent as View).isVisible = model.foreignAvailable
+        foreignSwitch.isEnabled = model.foreignAvailable
+
+        val presets = buildList {
+            if (model.ruDirect) add(getString(R.string.routing_scenario_ru_direct_title))
+            if (model.foreignProxy) add(getString(R.string.routing_simple_v2_preset_foreign_proxy))
+        }
+        binding.tvSimpleActivePresets.isVisible = presets.isNotEmpty() && !providerRouting
+        if (presets.isNotEmpty()) {
+            binding.tvSimpleActivePresets.text = getString(R.string.routing_simple_v2_presets_priority, presets.joinToString("\n"))
         }
     }
 
-    /** Rules / Manual / GeoFiles segmented toggle — just swaps which container is visible. */
-    private fun setupSimpleTabs() {
-        binding.toggleSimpleTab.check(R.id.btn_tab_rules)
-        applySimpleTabVisibility(R.id.btn_tab_rules)
-        binding.toggleSimpleTab.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (isChecked) applySimpleTabVisibility(checkedId)
+    private fun setupDisclosures() {
+        binding.btnSimpleReadyLists.setOnClickListener {
+            readyListsExpanded = !readyListsExpanded
+            renderDisclosures()
         }
+        binding.btnSimpleOther.setOnClickListener {
+            otherExpanded = !otherExpanded
+            renderDisclosures()
+        }
+        renderDisclosures()
     }
 
-    private fun applySimpleTabVisibility(checkedId: Int) {
-        binding.layoutTabRules.visibility = if (checkedId == R.id.btn_tab_rules) View.VISIBLE else View.GONE
-        binding.layoutTabManual.visibility = if (checkedId == R.id.btn_tab_manual) View.VISIBLE else View.GONE
-        binding.layoutTabGeofiles.visibility = if (checkedId == R.id.btn_tab_geofiles) View.VISIBLE else View.GONE
+    private fun renderDisclosures() {
+        setDisclosure(binding.btnSimpleReadyLists, binding.layoutSimpleReadyLists, readyListsExpanded)
+        setDisclosure(binding.btnSimpleOther, binding.layoutSimpleOther, otherExpanded)
+    }
+
+    private fun setDisclosure(button: View, panel: View, expanded: Boolean) {
+        panel.isVisible = expanded
+        if (button is MaterialButton) {
+            button.setIconResource(if (expanded) R.drawable.ic_expand_less_24dp else R.drawable.ic_expand_more_24dp)
+        }
+        ViewCompat.setStateDescription(button, getString(if (expanded) R.string.routing_simple_v2_expanded else R.string.routing_simple_v2_collapsed))
     }
 
     private fun setupReadyScenarios() {
@@ -374,10 +443,12 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         binding.switchScenarioRuDirect.setOnCheckedChangeListener { _, isChecked ->
             MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_SCENARIO_RU_DIRECT, isChecked)
             SettingsChangeManager.makeRestartService()
+            renderSitesSummary()
         }
         binding.switchScenarioVpnServices.setOnCheckedChangeListener { _, isChecked ->
             MmkvManager.encodeSettings(AppConfig.PREF_ROUTING_SCENARIO_VPN_SERVICES, isChecked)
             SettingsChangeManager.makeRestartService()
+            renderSitesSummary()
         }
     }
 
@@ -386,6 +457,20 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
     private var isSyncingQuickChips = false
     private var countriesExpanded = false
     private var servicesExpanded = false
+
+    private fun quickEntryLabel(entry: String): String? {
+        if (entry.startsWith("geosite:", ignoreCase = true)) {
+            val code = entry.substringAfter(':')
+            return RoutingQuickServices.all.firstOrNull { it.code.equals(code, ignoreCase = true) }?.name
+        }
+        if (entry.startsWith("geoip:", ignoreCase = true)) {
+            val code = entry.substringAfter(':')
+            val country = AppConfig.ROUTING_QUICK_COUNTRIES.firstOrNull { it.third.equals(code, ignoreCase = true) }
+                ?: return null
+            return Locale("", country.third).getDisplayCountry(resources.configuration.locales[0]).ifBlank { country.first }
+        }
+        return null
+    }
 
     private fun setupQuickChips() {
         binding.listCountries.removeAllViews()
@@ -453,7 +538,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
             if (isChecked) {
                 if (!simpleDomains.contains(tag)) simpleDomains.add(tag)
             } else {
-                simpleDomains.remove(tag)
+                simpleDomains.removeAll { it == tag }
             }
             onDomainsChanged()
         }
@@ -476,13 +561,13 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         setQuickFilterExpanded(
             list = binding.listCountries,
             chip = binding.chipCountries,
-            expanded = countriesExpanded,
+            expanded = binding.groupQuickFilters.isVisible && countriesExpanded,
             animate = animate,
         )
         setQuickFilterExpanded(
             list = binding.listServices,
             chip = binding.chipServices,
-            expanded = servicesExpanded,
+            expanded = binding.groupQuickFilters.isVisible && servicesExpanded,
             animate = animate,
         )
     }
@@ -498,9 +583,12 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         chip.setCloseIconResource(if (expanded) R.drawable.ic_expand_less_24dp else R.drawable.ic_expand_more_24dp)
 
         if (!animate) {
+            list.animate().cancel()
+            list.alpha = 1f
             list.visibility = if (expanded) View.VISIBLE else View.GONE
             for (i in 0 until list.childCount) {
                 list.getChildAt(i).apply {
+                    animate().cancel()
                     alpha = 1f
                     translationY = 0f
                     scaleX = 1f
@@ -583,12 +671,16 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
     }
 
     /** Shows bundled geoip.dat/geosite.dat status; full management stays in UserAssetActivity. */
-    private fun setupGeoFilesTab() {
-        binding.tvGeofileGeoipStatus.text = geoFileStatusText(AppConfig.GEOIP_DAT)
-        binding.tvGeofileGeositeStatus.text = geoFileStatusText(AppConfig.GEOSITE_DAT)
+    private fun setupGeoFiles() {
+        renderGeoFileStatus()
         binding.btnManageGeofiles.setOnClickListener {
             startActivity(Intent(ownerActivity, UserAssetActivity::class.java))
         }
+    }
+
+    private fun renderGeoFileStatus() {
+        binding.tvGeofileGeoipStatus.text = geoFileStatusText(AppConfig.GEOIP_DAT)
+        binding.tvGeofileGeositeStatus.text = geoFileStatusText(AppConfig.GEOSITE_DAT)
     }
 
     private fun geoFileStatusText(fileName: String): String {
@@ -600,56 +692,195 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         }
     }
 
-    /** Manual routing edits the same VPN app filter as Settings, through the same screen. */
+    /** Simple mode edits the same app filter as Settings, through the same picker. */
     private fun setupSimpleModeApps() {
-        // Clear listeners before restoring preferences, so returning from the shared screen
-        // cannot write stale switch values back into settings.
-        binding.switchSimpleAppsEnable.setOnCheckedChangeListener(null)
-        binding.switchSimpleAppsBypassMode.setOnCheckedChangeListener(null)
-        binding.switchSimpleAppsEnable.isChecked = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false)
-        binding.switchSimpleAppsBypassMode.isChecked = MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS, false)
-        applyAppsOptionsVisibility()
-        updateAppsSummary()
-
-        binding.switchSimpleAppsEnable.setOnCheckedChangeListener { _, isChecked ->
-            MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, isChecked)
-            SettingsChangeManager.makeRestartService()
-            applyAppsOptionsVisibility()
-            updateAppsSummary()
-        }
-        binding.switchSimpleAppsBypassMode.setOnCheckedChangeListener { _, isChecked ->
-            MmkvManager.encodeSettings(AppConfig.PREF_BYPASS_APPS, isChecked)
-            SettingsChangeManager.makeRestartService()
-            updateAppsSummary()
+        binding.btnSimpleAppsMode.setOnClickListener { showAppsModePicker() }
+        binding.switchSimpleRussianApps.setOnClickListener {
+            if (RoutingDefaults.setRussianAppsEnabled(ownerActivity, binding.switchSimpleRussianApps.isChecked)) {
+                SettingsChangeManager.makeRestartService()
+            } else {
+                ownerActivity.toastError(R.string.toast_failure)
+            }
+            renderAppsSummary()
         }
         binding.btnSimpleAppsChoose.setOnClickListener {
-            ownerActivity.requestActivityLauncher.launch(Intent(ownerActivity, PerAppProxyActivity::class.java))
+            if (currentAppsMode() == AppMode.ALL) {
+                showAppsModePicker()
+            } else {
+                ownerActivity.requestActivityLauncher.launch(Intent(ownerActivity, PerAppProxyActivity::class.java))
+            }
         }
     }
 
-    private fun applyAppsOptionsVisibility() {
-        binding.layoutSimpleAppsOptions.visibility =
-            if (binding.switchSimpleAppsEnable.isChecked) View.VISIBLE else View.GONE
+    private fun currentAppsMode() = SimpleRulesPresentation.appMode(
+        enabled = RoutingDefaults.perAppEnabled(),
+        bypass = RoutingDefaults.bypassApps(),
+    )
+
+    private fun appsModeLabel(mode: AppMode) = when (mode) {
+        AppMode.ALL -> R.string.routing_simple_v2_apps_mode_all
+        AppMode.ONLY -> R.string.routing_simple_v2_apps_mode_only
+        AppMode.EXCLUDE -> R.string.routing_simple_v2_apps_mode_exclude
     }
 
-    private fun updateAppsSummary() {
-        if (!binding.switchSimpleAppsEnable.isChecked) {
-            binding.tvSimpleAppsSummary.text = getString(R.string.routing_simple_mode_apps_summary_off)
+    private fun showAppsModePicker() {
+        val modes = AppMode.entries
+        val labels = modes.map { getString(appsModeLabel(it)) }.toTypedArray()
+        MaterialAlertDialogBuilder(ownerActivity)
+            .setTitle(R.string.routing_simple_apps_section)
+            .setSingleChoiceItems(labels, currentAppsMode().ordinal) { dialog, index ->
+                val mode = modes[index]
+                if (mode != currentAppsMode()) {
+                    // All disables the filter without discarding the list or the last bypass mode.
+                    if (mode != AppMode.ALL) {
+                        MmkvManager.encodeSettings(AppConfig.PREF_BYPASS_APPS, mode == AppMode.EXCLUDE)
+                    }
+                    MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, mode != AppMode.ALL)
+                    SettingsChangeManager.makeRestartService()
+                    renderAppsSummary()
+                }
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun renderAppsSummary() {
+        appSelectionCountJob?.cancel()
+        binding.layoutSimpleRussianApps.isVisible = false
+        binding.tvSimpleAppsSelected.isVisible = false
+
+        val rootMode = SettingsManager.isRootMode()
+        val vpnMode = !rootMode && SettingsManager.isVpnMode()
+        val appFilterAvailable = rootMode || vpnMode
+        binding.btnSimpleAppsMode.isVisible = appFilterAvailable
+        binding.layoutSimpleAppsOptions.isVisible = appFilterAvailable
+        if (!appFilterAvailable) {
+            binding.tvSimpleAppsSummary.setText(R.string.routing_simple_v2_apps_proxy_only)
             return
         }
-        val count = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)?.size ?: 0
-        binding.tvSimpleAppsSummary.text = when {
-            count == 0 -> getString(R.string.routing_simple_mode_apps_summary_none)
-            binding.switchSimpleAppsBypassMode.isChecked -> getString(R.string.routing_simple_mode_apps_summary_bypass, count)
-            else -> getString(R.string.routing_simple_mode_apps_summary_only, count)
+
+        val mode = currentAppsMode()
+        val packages = if (mode == AppMode.ALL) emptySet() else RoutingDefaults.selectedPackages(ownerActivity)
+        val firewallPackages = if (vpnMode && mode != AppMode.ALL && packages.isNotEmpty()) {
+            FirewallManager.packagesRequiringTunnel() - ownerActivity.packageName
+        } else {
+            emptySet()
         }
+        val model = SimpleRulesPresentation.apps(mode, packages, firewallPackages)
+        binding.btnSimpleAppsMode.setText(appsModeLabel(mode))
+        val summary = when (model.outcome) {
+            AppOutcome.ALL -> R.string.routing_simple_v2_apps_all
+            AppOutcome.EMPTY_ONLY -> R.string.routing_simple_v2_apps_only_empty
+            AppOutcome.EMPTY_EXCLUDE -> R.string.routing_simple_v2_apps_exclude_empty
+            AppOutcome.ONLY -> R.string.routing_simple_v2_apps_only
+            AppOutcome.EXCLUDE -> R.string.routing_simple_v2_apps_exclude
+        }
+        binding.tvSimpleAppsSummary.text = buildString {
+            if (rootMode) appendLine(getString(R.string.routing_simple_v2_apps_root))
+            append(getString(summary))
+            if (model.firewallChangesSelection) append('\n').append(getString(R.string.routing_simple_v2_apps_firewall_override))
+        }
+        binding.btnSimpleAppsChoose.setText(when {
+            mode == AppMode.ALL -> R.string.routing_simple_v2_apps_configure
+            packages.isEmpty() -> R.string.routing_simple_mode_apps_choose
+            else -> R.string.routing_simple_v2_apps_edit_list
+        })
+        binding.layoutSimpleRussianApps.isVisible = mode == AppMode.EXCLUDE
+        binding.switchSimpleRussianApps.isChecked = RoutingDefaults.russianAppsEnabled()
+        if (mode == AppMode.ALL) return
+
+        val context = ownerActivity.applicationContext
+        val selected = packages - context.packageName
+        if (selected.isEmpty()) {
+            showInstalledAppCount(0)
+            return
+        }
+        // Keep the row's space while loading, without flashing the size of the saved list.
+        binding.tvSimpleAppsSelected.visibility = View.INVISIBLE
+        appSelectionCountJob = viewLifecycleOwner.lifecycleScope.launch {
+            val count = withContext(Dispatchers.IO) {
+                val installedPackages = try {
+                    PackageUidResolver.installedUidByPackage(context).keys
+                } catch (e: RuntimeException) {
+                    LogUtil.w(AppConfig.TAG, "Unable to count installed apps", e)
+                    null
+                }
+                SimpleRulesPresentation.installedAppSelectionCount(selected, installedPackages)
+            }
+            showInstalledAppCount(count)
+        }
+    }
+
+    private fun showInstalledAppCount(count: Int?) {
+        binding.tvSimpleAppsSelected.isVisible = count != null
+        if (count != null) {
+            binding.tvSimpleAppsSelected.text = getString(R.string.routing_simple_apps_installed_selected_count, count)
+        }
+    }
+
+    private fun renderConnectionNotices() {
+        if (view == null || isHidden || !binding.layoutSimpleMode.isVisible) return
+        val connected = ownerActivity.mainViewModel.isRunning.value == true
+        val pending = SettingsChangeManager.restartServicePending.value
+        val applyStatus = SimpleRulesPresentation.applyStatus(connected, pending)
+        val status = when (applyStatus) {
+            ApplyStatus.PENDING -> R.string.routing_simple_v2_status_pending
+            ApplyStatus.SAVED -> R.string.routing_simple_v2_status_saved
+            ApplyStatus.SAVED_DISCONNECTED -> R.string.routing_simple_v2_status_saved_disconnected
+        }
+        binding.tvSimpleApplyStatus.apply {
+            if (text != getString(status)) setText(status)
+            val waiting = applyStatus == ApplyStatus.PENDING
+            val backgroundColor = if (waiting) com.google.android.material.R.attr.colorTertiaryContainer
+                else com.google.android.material.R.attr.colorPrimaryContainer
+            val textColor = if (waiting) com.google.android.material.R.attr.colorOnTertiaryContainer
+                else com.google.android.material.R.attr.colorOnPrimaryContainer
+            backgroundTintList = ColorStateList.valueOf(MaterialColors.getColor(this, backgroundColor))
+            setTextColor(MaterialColors.getColor(this, textColor))
+        }
+
+        // The SSID match is the same check used by the config builder; it isn't a reload ack.
+        val canCheckWifi = connected && !pending && SettingsManager.isVpnMode() && !SettingsManager.isRootMode()
+        binding.tvSimpleTrustedOverride.isVisible = SimpleRulesPresentation.showTrustedWifi(
+            connected, pending, canCheckWifi && WifiSsidUtil.isOnTrustedWifi(requireContext()),
+        )
+        binding.tvSimpleTrustedOverride.setText(R.string.routing_simple_v2_trusted_override)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        packageReceiver = requireContext().listenForPackageChanges(onetime = false) {
+            if (view != null && !isHidden && binding.layoutSimpleMode.isVisible) renderAppsSummary()
+        }
+        val manager = requireContext().getSystemService(ConnectivityManager::class.java) ?: return
+        try {
+            manager.registerDefaultNetworkCallback(networkCallback, Handler(Looper.getMainLooper()))
+            networkMonitor = manager
+        } catch (e: RuntimeException) {
+            LogUtil.w(AppConfig.TAG, "Unable to observe the current network: ${e.message}")
+        }
+    }
+
+    override fun onStop() {
+        packageReceiver?.let(requireContext()::unregisterReceiver)
+        packageReceiver = null
+        networkMonitor?.unregisterNetworkCallback(networkCallback)
+        networkMonitor = null
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
         refreshData()
-        setupSimpleModeApps()
+        refreshSimpleMode()
+    }
+
+    private fun refreshSimpleMode() {
+        renderSitesSummary()
+        renderAppsSummary()
         renderFirewallCard()
+        renderGeoFileStatus()
+        renderConnectionNotices()
     }
 
     /**
@@ -663,6 +894,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
                 FirewallManager.disable()
                 SettingsChangeManager.makeRestartService()
                 renderFirewallCard()
+                renderAppsSummary()
             }
         }
         binding.btnFirewallOpen.setOnClickListener {
@@ -689,6 +921,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
                 FirewallManager.enable()
                 SettingsChangeManager.makeRestartService()
                 renderFirewallCard()
+                renderAppsSummary()
             }
             .setNegativeButton(android.R.string.cancel) { _, _ -> renderFirewallCard() }
             .setOnCancelListener { renderFirewallCard() }
@@ -699,15 +932,15 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
         val enabled = FirewallManager.isEnabled()
         binding.switchFirewall.isChecked = enabled
         binding.btnFirewallOpen.visibility = if (enabled) View.VISIBLE else View.GONE
-        binding.tvFirewallSummary.text = if (enabled) {
-            getString(
+        binding.tvFirewallSummary.text = when {
+            !enabled -> getString(R.string.shrimp_firewall_summary_off)
+            !SettingsManager.isFirewallEffective() -> getString(R.string.shrimp_firewall_inactive_warning)
+            else -> getString(
                 R.string.shrimp_firewall_summary_on,
                 FirewallManager.blockedAppCount(),
                 FirewallManager.globalDomains().size,
                 FirewallManager.globalIps().size,
             )
-        } else {
-            getString(R.string.shrimp_firewall_summary_off)
         }
     }
 
@@ -838,7 +1071,7 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
 
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
-        if (hidden) applyPendingChanges()
+        if (hidden) applyPendingChanges() else if (view != null) refreshSimpleMode()
     }
 
     /**

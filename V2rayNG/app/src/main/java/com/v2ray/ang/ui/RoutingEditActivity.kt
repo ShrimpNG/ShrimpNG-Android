@@ -24,9 +24,11 @@ import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.util.GeoTagReader
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class RoutingEditActivity : BaseActivity() {
     private val binding by lazy { ActivityRoutingEditBinding.inflate(layoutInflater) }
@@ -51,10 +53,21 @@ class RoutingEditActivity : BaseActivity() {
         } else {
             clearServer()
         }
+        setupGeoTagAutocomplete()
 
         // The list is there on Android 10+ whether or not this connection can honour it. A rule
         // that cannot match apps says so on the rules screen instead of hiding the field.
         binding.tilProcess.isEnabled = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
+    }
+
+    private fun setupGeoTagAutocomplete() {
+        lifecycleScope.launch {
+            val (geositeTags, geoipTags) = withContext(Dispatchers.IO) {
+                GeoTagReader.readGeositeTags(applicationContext) to GeoTagReader.readGeoipTags(applicationContext)
+            }
+            binding.etDomain.setGeoTagAdapter(GeoTagSuggestionAdapter(this@RoutingEditActivity, geositeTags, emptyList()))
+            binding.etIp.setGeoTagAdapter(GeoTagSuggestionAdapter(this@RoutingEditActivity, emptyList(), geoipTags))
+        }
     }
 
     private fun setupProcessPicker() {
@@ -112,8 +125,8 @@ class RoutingEditActivity : BaseActivity() {
     private fun bindingServer(rulesetItem: RulesetItem): Boolean {
         binding.etRemarks.text = Utils.getEditable(rulesetItem.remarks)
         binding.chkLocked.isChecked = rulesetItem.locked == true
-        binding.etDomain.text = Utils.getEditable(rulesetItem.domain?.joinToString(","))
-        binding.etIp.text = Utils.getEditable(rulesetItem.ip?.joinToString(","))
+        binding.etDomain.setText(rulesetItem.domain?.joinToString(","), false)
+        binding.etIp.setText(rulesetItem.ip?.joinToString(","), false)
         binding.etProcess.text = Utils.getEditable(rulesetItem.process?.joinToString(","))
         binding.etPort.text = Utils.getEditable(rulesetItem.port)
         binding.etProtocol.text = Utils.getEditable(rulesetItem.protocol?.joinToString(","))
@@ -135,8 +148,8 @@ class RoutingEditActivity : BaseActivity() {
         rulesetItem.apply {
             remarks = binding.etRemarks.text.toString()
             locked = binding.chkLocked.isChecked
-            domain = binding.etDomain.text.toString().nullIfBlank()?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
-            ip = binding.etIp.text.toString().nullIfBlank()?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+            domain = GeoTagInput.entries(binding.etDomain.text)
+            ip = GeoTagInput.entries(binding.etIp.text)
             process = binding.etProcess.text.toString().nullIfBlank()?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
             protocol = binding.etProtocol.text.toString().nullIfBlank()?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
             port = binding.etPort.text.toString().nullIfBlank()

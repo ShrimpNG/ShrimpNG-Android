@@ -19,6 +19,7 @@ import com.v2ray.ang.handler.FirewallManager
 import com.v2ray.ang.handler.FingerprintManager
 import com.v2ray.ang.handler.GeoRuleGuard
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.RoutingDefaults
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.root.RootFirewall
 import com.v2ray.ang.util.HttpUtil
@@ -1376,8 +1377,7 @@ object CoreConfigManager {
         form: RuleProcess.Form,
         proxyBalancer: String?,
     ) {
-        val mode = MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_SIMPLE_MODE)
-            ?: AppConfig.ROUTING_MODE_PROXY_ALL
+        val mode = RoutingDefaults.sitesMode()
 
         if (MmkvManager.decodeSettingsBool(AppConfig.PREF_ROUTING_SCENARIO_RU_DIRECT, true)) {
             v2rayConfig.routing.rules.add(

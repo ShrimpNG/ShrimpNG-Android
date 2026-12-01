@@ -1,9 +1,11 @@
 package com.v2ray.ang.handler
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 object SettingsChangeManager {
     private val _restartService = MutableStateFlow(false)
+    val restartServicePending = _restartService.asStateFlow()
     private val _setupGroupTab = MutableStateFlow(false)
 
     // Mark restartService as requiring a restart

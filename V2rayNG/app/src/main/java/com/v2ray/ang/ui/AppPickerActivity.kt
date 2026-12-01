@@ -62,6 +62,7 @@ class AppPickerActivity : BaseActivity() {
         query = savedInstanceState?.getString("query").orEmpty()
         binding.containerPerAppProxy.visibility = View.GONE
         binding.containerBypassApps.visibility = View.GONE
+        binding.chipRussianApps.visibility = View.GONE
         binding.chipSelectedFirst.isChecked = savedInstanceState?.getBoolean("selected_first")
             ?: MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_SELECTED_FIRST, true)
         binding.chipShowSystem.isChecked = savedInstanceState?.getBoolean("show_system")

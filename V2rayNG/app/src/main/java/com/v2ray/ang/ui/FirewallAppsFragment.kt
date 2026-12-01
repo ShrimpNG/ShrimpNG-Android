@@ -10,13 +10,12 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.data.firewall.AppFirewallStatus
 import com.v2ray.ang.databinding.FragmentFirewallAppsBinding
 import com.v2ray.ang.dto.AppInfo
 import com.v2ray.ang.handler.FirewallManager
-import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.RoutingDefaults
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.util.AppManagerUtil
 import java.text.Collator
@@ -114,10 +113,10 @@ class FirewallAppsFragment : BaseFragment<FragmentFirewallAppsBinding>() {
     }
 
     private fun computeOutsideTunnel(): Set<String> {
-        if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false)) return emptySet()
-        val selected = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET).orEmpty()
+        if (!RoutingDefaults.perAppEnabled()) return emptySet()
+        val selected = RoutingDefaults.selectedPackages(requireContext())
         if (selected.isEmpty()) return emptySet()
-        val excluded = if (MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS, false)) {
+        val excluded = if (RoutingDefaults.bypassApps()) {
             selected
         } else {
             allApps.map { it.packageName }.filterNot { it in selected }.toSet()

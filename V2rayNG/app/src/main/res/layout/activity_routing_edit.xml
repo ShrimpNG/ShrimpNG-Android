@@ -43,27 +43,31 @@
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.ShrimpNG.TextField"
             android:hint="@string/routing_settings_domain"
-            app:helperText="@string/routing_settings_tips">
+            app:helperText="@string/routing_expert_domain_input_help">
 
-            <com.google.android.material.textfield.TextInputEditText
+            <com.v2ray.ang.ui.widget.ExpertGeoTagInputView
                 android:id="@+id/et_domain"
+                style="@style/Widget.Material3.TextInputEditText.OutlinedBox"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="textMultiLine"
-                android:maxLines="10" />
+                android:inputType="textMultiLine|textNoSuggestions"
+                android:maxLines="10"
+                android:popupBackground="@null" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.ShrimpNG.TextField"
             android:hint="@string/routing_settings_ip"
-            app:helperText="@string/routing_settings_tips">
+            app:helperText="@string/routing_expert_ip_input_help">
 
-            <com.google.android.material.textfield.TextInputEditText
+            <com.v2ray.ang.ui.widget.ExpertGeoTagInputView
                 android:id="@+id/et_ip"
+                style="@style/Widget.Material3.TextInputEditText.OutlinedBox"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="textMultiLine"
-                android:maxLines="10" />
+                android:inputType="textMultiLine|textNoSuggestions"
+                android:maxLines="10"
+                android:popupBackground="@null" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <!-- The end icon opens the app picker; disabled together with the field when per-app

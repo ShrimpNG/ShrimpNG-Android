@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="per_app_chip_russian_apps">Российские приложения</string>
+    <string name="per_app_preset_not_installed">Не установлено</string>
+    <string name="per_app_chip_show_not_installed">Показать неустановленные</string>
+    <string name="routing_simple_apps_installed_selected_count">Выбрано на устройстве: %1$d</string>
+    <string name="routing_simple_russian_apps_title">Автовыбор российских приложений</string>
+    <string name="routing_simple_russian_apps_summary">Приложения из списка отмечаются и при установке.</string>
+</resources>

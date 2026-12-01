@@ -1,21 +1,25 @@
 package com.v2ray.ang.viewmodel
 
 import androidx.lifecycle.ViewModel
-import com.v2ray.ang.AppConfig
-import com.v2ray.ang.handler.MmkvManager
-import com.v2ray.ang.handler.SettingsChangeManager
 
-class PerAppProxyViewModel : ViewModel() {
-    private val blacklist: MutableSet<String> = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)?.let {
-        HashSet(it)
-    } ?: HashSet()
 
-    fun contains(packageName: String): Boolean = blacklist.contains(packageName)
+class PerAppProxyViewModel internal constructor(
+    initialSelection: Set<String>,
+    private val persistSelection: (Set<String>) -> Unit,
+) : ViewModel() {
+    private val selectedPackages = initialSelection.toMutableSet()
 
-    fun getAll(): Set<String> = blacklist.toSet()
+    fun contains(packageName: String): Boolean = packageName in selectedPackages
+
+    fun getAll(): Set<String> = selectedPackages.toSet()
+
+    fun loadSelection(selection: Set<String>) {
+        selectedPackages.clear()
+        selectedPackages.addAll(selection)
+    }
 
     fun add(packageName: String): Boolean {
-        val changed = blacklist.add(packageName)
+        val changed = selectedPackages.add(packageName)
         if (changed) {
             save()
         }
@@ -23,7 +27,7 @@ class PerAppProxyViewModel : ViewModel() {
     }
 
     fun remove(packageName: String): Boolean {
-        val changed = blacklist.remove(packageName)
+        val changed = selectedPackages.remove(packageName)
         if (changed) {
             save()
         }
@@ -31,7 +35,7 @@ class PerAppProxyViewModel : ViewModel() {
     }
 
     fun toggle(packageName: String) {
-        if (blacklist.contains(packageName)) {
+        if (contains(packageName)) {
             remove(packageName)
         } else {
             add(packageName)
@@ -39,26 +43,32 @@ class PerAppProxyViewModel : ViewModel() {
     }
 
     fun addAll(packages: Collection<String>) {
-        if (blacklist.addAll(packages)) {
+        if (selectedPackages.addAll(packages)) {
             save()
         }
     }
 
     fun removeAll(packages: Collection<String>) {
-        if (blacklist.removeAll(packages.toSet())) {
+        if (selectedPackages.removeAll(packages.toSet())) {
             save()
         }
     }
 
+    fun invert(packages: Set<String>) {
+        if (packages.isEmpty()) return
+        packages.forEach { if (!selectedPackages.remove(it)) selectedPackages.add(it) }
+        save()
+    }
+
     fun clear() {
-        if (blacklist.isNotEmpty()) {
-            blacklist.clear()
+        if (selectedPackages.isNotEmpty()) {
+            selectedPackages.clear()
             save()
         }
     }
 
     private fun save() {
-        MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, blacklist)
-        SettingsChangeManager.makeRestartService()
+        // Write an empty set too: only a missing preference falls back to the preset.
+        persistSelection(selectedPackages)
     }
 }

@@ -15,8 +15,8 @@ import com.google.android.material.motion.MotionUtils
 import com.google.android.material.shape.MaterialShapeDrawable
 import com.v2ray.ang.R
 import com.v2ray.ang.databinding.ItemRecyclerBypassListBinding
-import com.v2ray.ang.dto.AppInfo
 import com.v2ray.ang.ui.widget.SegmentedTiles
+import com.v2ray.ang.util.AppListPresentation.Row
 import com.google.android.material.R as MaterialR
 
 /** One grouped app list for VPN filtering and the routing-rule picker. Selection storage is
@@ -26,11 +26,11 @@ class AppSelectorAdapter(
     private val isSelected: (String) -> Boolean,
     private val onToggle: (String) -> Unit,
 ) : RecyclerView.Adapter<AppSelectorAdapter.BaseViewHolder>() {
-    var apps: List<AppInfo> = emptyList()
+    var apps: List<Row> = emptyList()
         private set
 
     @android.annotation.SuppressLint("NotifyDataSetChanged")
-    fun submitList(newApps: List<AppInfo>) {
+    fun submitList(newApps: List<Row>) {
         apps = newApps
         notifyDataSetChanged()
     }
@@ -64,7 +64,7 @@ class AppSelectorAdapter(
     open class BaseViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView)
 
     inner class AppViewHolder(private val binding: ItemRecyclerBypassListBinding) : BaseViewHolder(binding.root) {
-        private lateinit var app: AppInfo
+        private lateinit var app: Row
         private var colorAnimator: ValueAnimator? = null
 
         init {
@@ -82,14 +82,21 @@ class AppSelectorAdapter(
             })
         }
 
-        fun bind(item: AppInfo, index: Int) {
+        fun bind(item: Row, index: Int) {
             cancelAnimation()
             app = item
-            binding.icon.setImageDrawable(item.appIcon)
+            val installed = item.installedApp
+            if (installed == null) {
+                binding.icon.setImageResource(R.drawable.ic_help_24dp)
+            } else {
+                binding.icon.setImageDrawable(installed.appIcon)
+            }
             binding.name.text = item.appName
-            binding.packageName.text = if (item.isSystemApp) {
-                itemView.context.getString(R.string.per_app_system_app, item.packageName)
-            } else item.packageName
+            binding.packageName.text = when {
+                installed == null -> itemView.context.getString(R.string.per_app_preset_not_installed)
+                installed.isSystemApp -> itemView.context.getString(R.string.per_app_system_app, item.packageName)
+                else -> item.packageName
+            }
             (itemView.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
                 it.topMargin = if (index == 0) 0 else (2 * itemView.resources.displayMetrics.density).toInt()
                 itemView.layoutParams = it

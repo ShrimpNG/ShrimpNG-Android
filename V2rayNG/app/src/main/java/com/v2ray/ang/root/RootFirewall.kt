@@ -11,7 +11,7 @@ import com.v2ray.ang.data.firewall.DestRuleStatus
 import com.v2ray.ang.data.firewall.FirewallPolicyEvaluator
 import com.v2ray.ang.data.firewall.FirewallPolicyStore
 import com.v2ray.ang.handler.FirewallManager
-import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.RoutingDefaults
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.NetworkMeteredUtil
@@ -200,12 +200,9 @@ object RootFirewall {
      * the selected ones, all but the selected ones, or all. Only apps that may use the network.
      */
     private fun capturedAppUids(context: Context): Set<Int> {
-        val all = networkAppUids(context)
-        if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY)) return all
-        val selected = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)?.toList().orEmpty()
-            .let { PackageUidResolver.packageNamesToUids(context, it) }
-            .mapNotNull { it.toIntOrNull() }.toSet()
-        return if (MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS)) all - selected else selected
+        if (!RoutingDefaults.perAppEnabled()) return networkAppUids(context)
+        val selected = PackageUidResolver.uidsForInstalledPackages(context, RoutingDefaults.selectedPackages(context)).toSet()
+        return if (RoutingDefaults.bypassApps()) networkAppUids(context) - selected else selected
     }
 
     private fun networkAppUids(context: Context): Set<Int> = try {

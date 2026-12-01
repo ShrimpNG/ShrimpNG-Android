@@ -32,4 +32,16 @@ class FirewallTunnelSelectionTest {
         assertEquals(setOf("outside.vpn"), effective)
         assertEquals(setOf("outside.vpn", "must.be.filtered"), saved)
     }
+
+    @Test fun `VPN bypass uses only installed exact names and always excludes itself`() {
+        val saved = setOf("ru.example.App", "ru.similar", "ru.missing", "ru.firewall")
+        val effective = FirewallTunnelSelection.disallowedVpnApps(
+            selectedApps = saved,
+            firewallApps = setOf("ru.firewall", "local.vpn"),
+            installedApps = setOf("ru.example.App", "ru.example.app", "ru.similar.other", "ru.firewall"),
+            selfPackage = "local.vpn",
+        )
+        assertEquals(setOf("ru.example.App", "local.vpn"), effective)
+        assertEquals(setOf("ru.example.App", "ru.similar", "ru.missing", "ru.firewall"), saved)
+    }
 }

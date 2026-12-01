@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="routing_simple_domain_or_geo_tag">Domain or geo tag (geosite:NAME)</string>
+    <string name="routing_expert_domain_input_help">Separate entries with commas or line breaks. Type geosite: for suggestions.</string>
+    <string name="routing_expert_ip_input_help">Separate entries with commas or line breaks. Type geoip: for suggestions.</string>
+</resources>

@@ -32,6 +32,7 @@ viewpager2 = "1.1.0"
 fragment = "1.8.9"
 camerax = "1.4.1"
 [libraries]
+robolectric = { module = "org.robolectric:robolectric", version = "4.16.1" }
 emoji2 = { group = "androidx.emoji2", name = "emoji2", version.ref = "emoji2" }
 emoji2-views-helper = { group = "androidx.emoji2", name = "emoji2-views-helper", version.ref = "emoji2" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }

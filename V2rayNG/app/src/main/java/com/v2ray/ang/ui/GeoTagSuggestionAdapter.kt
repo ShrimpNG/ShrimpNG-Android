@@ -4,11 +4,7 @@ import android.content.Context
 import android.widget.ArrayAdapter
 import android.widget.Filter
 
-/**
- * Inline `geosite:`/`geoip:` tag suggestions for the Simple-mode domain input — typing
- * "geosite:ya" suggests "geosite:YANDEX" etc. Only offers suggestions once the user has typed
- * one of those two prefixes; a plain domain gets no dropdown.
- */
+/** Inline geo-tag suggestions. Simple filters the field; Expert supplies only the caret's token. */
 class GeoTagSuggestionAdapter(
     context: Context,
     private val geositeTags: List<String>,
@@ -19,11 +15,12 @@ class GeoTagSuggestionAdapter(
 
     override fun getCount() = currentSuggestions.size
 
-    override fun getItem(position: Int): String = currentSuggestions[position]
+    override fun getItem(position: Int): String? = currentSuggestions.getOrNull(position)
 
-    override fun getFilter(): Filter = object : Filter() {
+    // Used by Simple's stock AutoCompleteTextView.
+    private val tagFilter = object : Filter() {
         override fun performFiltering(constraint: CharSequence?): FilterResults {
-            val suggestions = computeSuggestions(constraint?.toString().orEmpty())
+            val suggestions = findSuggestions(constraint?.toString().orEmpty())
             return FilterResults().apply {
                 values = suggestions
                 count = suggestions.size
@@ -32,31 +29,23 @@ class GeoTagSuggestionAdapter(
 
         @Suppress("UNCHECKED_CAST")
         override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
-            currentSuggestions = (results?.values as? List<String>).orEmpty()
-            if (currentSuggestions.isNotEmpty()) notifyDataSetChanged() else notifyDataSetInvalidated()
+            showSuggestions((results?.values as? List<String>).orEmpty())
         }
     }
 
-    private fun computeSuggestions(text: String): List<String> {
-        val geositePrefix = "geosite:"
-        val geoipPrefix = "geoip:"
-        return when {
-            text.startsWith(geositePrefix, ignoreCase = true) ->
-                matchTags(geositeTags, text.substring(geositePrefix.length)).map { "$geositePrefix$it" }
+    override fun getFilter(): Filter = tagFilter
 
-            text.startsWith(geoipPrefix, ignoreCase = true) ->
-                matchTags(geoipTags, text.substring(geoipPrefix.length)).map { "$geoipPrefix$it" }
+    // Expert resolves the small, in-memory tag list synchronously to avoid out-of-order results
+    // when the user moves between tokens. The asset files themselves are loaded off the UI thread.
+    internal fun updateSuggestions(query: String): Boolean = showSuggestions(findSuggestions(query))
 
-            else -> emptyList()
+    private fun findSuggestions(query: String) = GeoTagInput.suggestions(query, geositeTags, geoipTags)
+
+    private fun showSuggestions(suggestions: List<String>): Boolean {
+        if (currentSuggestions != suggestions) {
+            currentSuggestions = suggestions
+            if (suggestions.isNotEmpty()) notifyDataSetChanged() else notifyDataSetInvalidated()
         }
-    }
-
-    private fun matchTags(tags: List<String>, partial: String): List<String> {
-        val needle = partial.uppercase()
-        return tags.filter { it.startsWith(needle) }.sorted().take(MAX_SUGGESTIONS)
-    }
-
-    companion object {
-        private const val MAX_SUGGESTIONS = 30
+        return suggestions.isNotEmpty()
     }
 }
