@@ -1442,7 +1442,7 @@ object CoreConfigManager {
         // leave out a rule that named only apps, so it cannot widen into a match-everything rule.
         val apps = RuleProcess.forItem(context, item, configContext.tunnel.processForm)
         if (!item.process.isNullOrEmpty() && !apps.emitRule) {
-            LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}' is not applied: app selection is unavailable and it has no other conditions")
+            LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}' is not applied: no usable app match")
             return
         }
         rule.process = apps.processValues

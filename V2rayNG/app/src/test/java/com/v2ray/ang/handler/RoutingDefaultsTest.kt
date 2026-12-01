@@ -40,8 +40,45 @@ class RoutingDefaultsTest {
 
     @Test fun `old bypass selection is supplemented with the default preset`() {
         val custom = setOf("com.example.Custom")
-        val stored = settings(sets = mapOf(AppConfig.PREF_PER_APP_PROXY_SET to custom))
+        val stored = settings(
+            bools = mapOf(AppConfig.PREF_BYPASS_APPS to true),
+            sets = mapOf(AppConfig.PREF_PER_APP_PROXY_SET to custom),
+        )
         assertEquals(custom + preset, stored.selectedPackages { preset })
+    }
+
+    @Test fun `upgrading the old implicit allow list does not invert it`() {
+        val custom = setOf("com.example.OnlyThroughVpn")
+        val stored = settings(
+            bools = mapOf(AppConfig.PREF_PER_APP_PROXY to true),
+            sets = mapOf(AppConfig.PREF_PER_APP_PROXY_SET to custom),
+        )
+        assertTrue(stored.perAppEnabled())
+        assertEquals(false, stored.bypassApps())
+        assertEquals(custom, stored.selectedPackages { error("Do not add bypass packages to the old allow list") })
+    }
+
+    @Test fun `an unused old app list does not become an active allow list on upgrade`() {
+        val stored = settings(sets = mapOf(AppConfig.PREF_PER_APP_PROXY_SET to setOf("com.example.Saved")))
+        assertEquals(false, stored.perAppEnabled())
+    }
+
+    @Test fun `an enabled old filter with no saved list stays in allow mode`() {
+        val stored = settings(bools = mapOf(AppConfig.PREF_PER_APP_PROXY to true))
+        assertTrue(stored.perAppEnabled())
+        assertEquals(false, stored.bypassApps())
+        assertEquals(emptySet<String>(), stored.selectedPackages { error("Not an opt-in to the new preset") })
+    }
+
+    @Test fun `selecting the first allowed app does not disable a new filter`() {
+        val enabledWithNewDefaults = TestStore(bools = mutableMapOf(AppConfig.PREF_BYPASS_APPS to false))
+        val app = setOf("com.example.OnlyThroughVpn")
+        assertTrue(enabledWithNewDefaults.settings().perAppEnabled())
+        assertTrue(enabledWithNewDefaults.settings().saveSelectedPackages(app) { preset })
+        val reopened = enabledWithNewDefaults.settings()
+        assertTrue(reopened.perAppEnabled())
+        assertEquals(false, reopened.bypassApps())
+        assertEquals(app, reopened.selectedPackages { preset })
     }
 
     @Test fun `unchanged allow selection does not add the bypass preset`() {

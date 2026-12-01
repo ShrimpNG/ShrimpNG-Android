@@ -211,7 +211,7 @@ object CoreRawRoutingBuilder {
         // still left out, so it cannot widen into a match-everything rule.
         val apps = RuleProcess.forItem(context, item, form)
         if (!item.process.isNullOrEmpty() && !apps.emitRule) {
-            LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}' is not applied: app selection is unavailable and it has no other conditions")
+            LogUtil.w(AppConfig.TAG, "Rule '${item.remarks}' is not applied: no usable app match")
             return null
         }
         apps.processValues?.let { values ->

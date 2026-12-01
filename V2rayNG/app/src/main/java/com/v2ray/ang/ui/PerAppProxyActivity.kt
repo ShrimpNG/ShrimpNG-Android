@@ -80,14 +80,14 @@ class PerAppProxyActivity : BaseActivity() {
 
         binding.switchPerAppProxy.isChecked = RoutingDefaults.perAppEnabled()
         binding.switchPerAppProxy.setOnCheckedChangeListener { _, isChecked ->
-            MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, isChecked)
+            RoutingDefaults.setAppFilter(enabled = isChecked, bypass = RoutingDefaults.bypassApps())
             SettingsChangeManager.makeRestartService()
         }
         binding.containerPerAppProxy.setOnClickListener { binding.switchPerAppProxy.toggle() }
 
         binding.switchBypassApps.isChecked = RoutingDefaults.bypassApps()
         binding.switchBypassApps.setOnCheckedChangeListener { _, isChecked ->
-            MmkvManager.encodeSettings(AppConfig.PREF_BYPASS_APPS, isChecked)
+            RoutingDefaults.setAppFilter(enabled = RoutingDefaults.perAppEnabled(), bypass = isChecked)
             viewModel.loadSelection(RoutingDefaults.selectedPackages(applicationContext))
             SettingsChangeManager.makeRestartService()
             renderBypassSummary(isChecked)

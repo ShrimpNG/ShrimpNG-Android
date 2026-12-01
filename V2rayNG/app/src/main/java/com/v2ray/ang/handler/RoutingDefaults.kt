@@ -24,6 +24,8 @@ object RoutingDefaults {
 
     fun bypassApps(): Boolean = settings.bypassApps()
 
+    fun setAppFilter(enabled: Boolean, bypass: Boolean): Boolean = settings.setAppFilter(enabled, bypass)
+
     fun russianAppsEnabled(): Boolean = settings.russianAppsEnabled()
 
     fun setRussianAppsEnabled(context: Context, enabled: Boolean): Boolean =
@@ -52,9 +54,23 @@ object RoutingDefaults {
     ) {
         fun sitesMode(): String = string(AppConfig.PREF_ROUTING_SIMPLE_MODE) ?: AppConfig.ROUTING_MODE_BYPASS_SELECTED
 
-        fun perAppEnabled(): Boolean = boolean(AppConfig.PREF_PER_APP_PROXY, true)
+        fun perAppEnabled(): Boolean = boolean(AppConfig.PREF_PER_APP_PROXY, !hasLegacyAppList())
 
-        fun bypassApps(): Boolean = boolean(AppConfig.PREF_BYPASS_APPS, true)
+        fun bypassApps(): Boolean = boolean(
+            AppConfig.PREF_BYPASS_APPS,
+            !hasLegacyAppList() && !boolean(AppConfig.PREF_PER_APP_PROXY, false),
+        )
+
+        // Store the mode explicitly whenever the new UI edits the filter. An old enabled flag
+        // with no mode meant allow-only, even if the user never saved a list.
+        fun setAppFilter(enabled: Boolean, bypass: Boolean): Boolean =
+            writeBoolean(AppConfig.PREF_BYPASS_APPS, bypass) && writeBoolean(AppConfig.PREF_PER_APP_PROXY, enabled)
+
+        // The shared list was opt-in and its implicit mode was an allow list. A newer bypass
+        // snapshot (including an explicitly empty one) already uses the preset defaults.
+        private fun hasLegacyAppList(): Boolean = stringSet(AppConfig.PREF_PER_APP_PROXY_SET) != null &&
+            stringSet(AppConfig.PREF_PER_APP_BYPASS_SET) == null &&
+            stringSet(AppConfig.PREF_PER_APP_BYPASS_OVERRIDES) == null
 
         fun russianAppsEnabled(): Boolean = boolean(AppConfig.PREF_PER_APP_RUSSIAN_APPS, true)
 
@@ -77,7 +93,11 @@ object RoutingDefaults {
         }
 
         fun saveSelectedPackages(selection: Set<String>, preset: () -> Set<String>): Boolean {
-            if (!bypassApps()) return writeSet(AppConfig.PREF_PER_APP_PROXY_SET, selection)
+            if (!bypassApps()) {
+                // Saving the first allow list must not make a new configuration look like an
+                // inactive legacy list. Persist the effective switches before writing the list.
+                return setAppFilter(perAppEnabled(), bypass = false) && writeSet(AppConfig.PREF_PER_APP_PROXY_SET, selection)
+            }
             val builtIn = preset()
             val previous = readOverrides() ?: migrate(builtIn)
             val effective = previous.selected(if (russianAppsEnabled()) builtIn else emptySet())

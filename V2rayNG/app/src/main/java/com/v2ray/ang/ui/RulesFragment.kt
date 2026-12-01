@@ -732,10 +732,10 @@ class RulesFragment : BaseFragment<FragmentRulesBinding>() {
                 val mode = modes[index]
                 if (mode != currentAppsMode()) {
                     // All disables the filter without discarding the list or the last bypass mode.
-                    if (mode != AppMode.ALL) {
-                        MmkvManager.encodeSettings(AppConfig.PREF_BYPASS_APPS, mode == AppMode.EXCLUDE)
-                    }
-                    MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, mode != AppMode.ALL)
+                    RoutingDefaults.setAppFilter(
+                        enabled = mode != AppMode.ALL,
+                        bypass = if (mode == AppMode.ALL) RoutingDefaults.bypassApps() else mode == AppMode.EXCLUDE,
+                    )
                     SettingsChangeManager.makeRestartService()
                     renderAppsSummary()
                 }

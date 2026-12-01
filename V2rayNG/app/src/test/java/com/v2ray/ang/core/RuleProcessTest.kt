@@ -63,16 +63,19 @@ class RuleProcessTest {
     }
 
     @Test
-    fun missingPackageDoesNotDropTheDomains() {
-        val out = RuleProcess.outcome(
-            packages = listOf("com.missing.app"),
-            otherMatchers = true,
-            form = RuleProcess.Form.UIDS,
-            installed = emptyList(),
-            uids = emptyList(),
-        )
-        assertTrue(out.emitRule)
-        assertNull(out.processValues)
-        assertEquals(listOf("com.missing.app"), out.missing)
+    fun missingPackageDoesNotTurnAnAppScopedRuleIntoADomainRule() {
+        for (form in listOf(RuleProcess.Form.NAMES, RuleProcess.Form.UIDS)) {
+            val out = RuleProcess.outcome(
+                packages = listOf("com.missing.app"),
+                otherMatchers = true,
+                form = form,
+                installed = emptyList(),
+                uids = emptyList(),
+            )
+            assertFalse("Do not emit an unrestricted rule in $form form", out.emitRule)
+            assertTrue(out.inactive)
+            assertNull(out.processValues)
+            assertEquals(listOf("com.missing.app"), out.missing)
+        }
     }
 }

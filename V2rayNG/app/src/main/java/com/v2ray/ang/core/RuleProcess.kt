@@ -9,9 +9,9 @@ import com.v2ray.ang.util.PackageUidResolver
 /**
  * What an Expert rule's app list can actually do on the core that will run.
  *
- * Dropping the whole rule when apps cannot be matched also threw away its domains and ports,
- * so a rule that named one app and a site never matched the site. A process-only rule is still
- * left out: clearing `process` on a rule with nothing else would make it match every connection.
+ * If the tunnel cannot match apps, the remaining conditions still apply. If the tunnel can
+ * match apps but none of the selected apps resolve, the rule matches nothing; dropping the
+ * process condition would silently extend an app-specific action to every other app.
  */
 object RuleProcess {
 
@@ -43,7 +43,7 @@ object RuleProcess {
         }
         val values = if (form == Form.NAMES) installed else uids
         if (values.isEmpty()) {
-            return Outcome(otherMatchers, null, !otherMatchers, false, missing.ifEmpty { packages })
+            return Outcome(false, null, true, false, missing.ifEmpty { packages })
         }
         return Outcome(true, values, false, false, missing)
     }
