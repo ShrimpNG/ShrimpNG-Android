@@ -9,17 +9,20 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.enums.AppIconVariant
 import com.v2ray.ang.ui.DecoyCalculatorActivity
 import com.v2ray.ang.ui.UpdatesActivity
+import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.UpdateNotesFormatter
 
 /**
  * The one notification about a new version: posted when the user has something to do — the
  * update can't go in by itself, or Android asked for a confirmation. Once per version.
  *
- * Under the calculator disguise, only a generic notice is posted. Its action goes through the
- * calculator, so it cannot open the client without the unlock expression when the decoy is on.
+ * Only the dedicated calculator build can show a generic notice under the disguise. Android
+ * displays the APK's application label in the notification header, not the launcher alias.
  */
 object AppUpdateNotifier {
 
@@ -33,7 +36,13 @@ object AppUpdateNotifier {
         val includeReleaseDetails: Boolean,
     )
 
-    internal fun presentation(disguised: Boolean, ready: Boolean): Presentation = if (disguised) {
+    internal fun presentation(
+        disguised: Boolean,
+        ready: Boolean,
+        neutralApplicationLabel: Boolean = BuildConfig.DISGUISE_BY_DEFAULT,
+    ): Presentation? = if (disguised && !neutralApplicationLabel) {
+        null
+    } else if (disguised) {
         Presentation(
             R.string.update_title,
             if (ready) R.string.update_ready else R.string.update_badge,
@@ -51,20 +60,26 @@ object AppUpdateNotifier {
 
     fun notifyAvailable(context: Context, available: AppUpdateManager.Available, ready: Boolean, force: Boolean = false) {
         val versionCode = available.manifest.versionCode
-        if (!force && MmkvManager.decodeSettingsLong(AppConfig.PREF_UPDATE_NOTIFIED, 0L) >= versionCode) return
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-        MmkvManager.encodeSettings(AppConfig.PREF_UPDATE_NOTIFIED, versionCode)
-        post(context, available, ready)
+        try {
+            withUpdateNoticeLock(context.filesDir) {
+                if (!force && MmkvManager.decodeSettingsLong(AppConfig.PREF_UPDATE_NOTIFIED, 0L) >= versionCode) return@withUpdateNoticeLock
+                val variant = AppIconManager.notificationVariant(context)
+                val notice = presentation(variant.isDisguise, ready) ?: return@withUpdateNoticeLock
+                if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return@withUpdateNoticeLock
+                post(context, available, variant, notice)
+                MmkvManager.encodeSettings(AppConfig.PREF_UPDATE_NOTIFIED, versionCode)
+            }
+        } catch (e: Exception) {
+            LogUtil.w(AppConfig.TAG, "AppUpdate: notification not posted: ${e.message}")
+        }
     }
 
     fun cancel(context: Context) = NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
 
     @SuppressLint("MissingPermission") // areNotificationsEnabled checked by the caller
-    private fun post(context: Context, available: AppUpdateManager.Available, ready: Boolean) {
+    private fun post(context: Context, available: AppUpdateManager.Available, variant: AppIconVariant, notice: Presentation) {
         ensureChannel(context)
         val manifest = available.manifest
-        val variant = AppIconManager.current()
-        val notice = presentation(variant.isDisguise, ready)
         val fallbackText = context.getString(notice.fallbackText)
         val title = if (notice.includeReleaseDetails) context.getString(notice.title, manifest.versionName)
             else context.getString(notice.title)
@@ -90,8 +105,6 @@ object AppUpdateNotifier {
             .addAction(0, context.getString(notice.action), open)
         if (notice.includeReleaseDetails) builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
         NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build())
-        // The updater may run in a different process from the icon chooser.
-        if (!variant.isDisguise && AppIconManager.current().isDisguise) cancel(context)
     }
 
     private fun ensureChannel(context: Context) {

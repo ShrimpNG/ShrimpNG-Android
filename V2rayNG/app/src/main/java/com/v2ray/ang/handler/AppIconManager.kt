@@ -29,6 +29,13 @@ object AppIconManager {
         return AppIconVariant.from(stored)
     }
 
+    internal fun notificationVariant(context: Context): AppIconVariant {
+        val calculator = aliasComponent(context, AppIconVariant.CALCULATOR)
+        val explicitlyEnabled = context.packageManager.getComponentEnabledSetting(calculator) ==
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        return if (explicitlyEnabled) AppIconVariant.CALCULATOR else current()
+    }
+
     /**
      * Enables [variant]'s alias and disables every other one.
      *
@@ -40,21 +47,22 @@ object AppIconManager {
     fun apply(context: Context, variant: AppIconVariant) {
         val pm = context.packageManager
         try {
-            if (variant.isDisguise) AppUpdateNotifier.cancel(context)
-            pm.setComponentEnabledSetting(
-                aliasComponent(context, variant),
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                PackageManager.DONT_KILL_APP,
-            )
-            AppIconVariant.entries.filter { it != variant }.forEach { other ->
+            withUpdateNoticeLock(context.filesDir) {
+                if (variant.isDisguise) AppUpdateNotifier.cancel(context)
                 pm.setComponentEnabledSetting(
-                    aliasComponent(context, other),
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    aliasComponent(context, variant),
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                     PackageManager.DONT_KILL_APP,
                 )
+                AppIconVariant.entries.filter { it != variant }.forEach { other ->
+                    pm.setComponentEnabledSetting(
+                        aliasComponent(context, other),
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                        PackageManager.DONT_KILL_APP,
+                    )
+                }
+                MmkvManager.encodeSettings(AppConfig.PREF_APP_ICON, variant.prefValue)
             }
-            MmkvManager.encodeSettings(AppConfig.PREF_APP_ICON, variant.prefValue)
-            if (variant.isDisguise) AppUpdateNotifier.cancel(context)
             WidgetProvider.refresh(context)
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to apply app icon variant ${variant.prefValue}", e)
