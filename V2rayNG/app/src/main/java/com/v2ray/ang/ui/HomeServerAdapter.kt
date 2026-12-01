@@ -194,8 +194,9 @@ class HomeServerAdapter(
 
     @SuppressLint("NotifyDataSetChanged")
     fun submitList(newData: List<ServersCache>) {
-        data = newData
-        assignIds(newData)
+        // The view model rebuilds its cache in place, even while these rows are fading out.
+        data = newData.toList()
+        assignIds(data)
         notifyDataSetChanged()
     }
 
