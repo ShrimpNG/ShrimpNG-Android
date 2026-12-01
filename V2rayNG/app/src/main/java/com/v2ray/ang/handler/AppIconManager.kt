@@ -39,6 +39,7 @@ object AppIconManager {
     fun apply(context: Context, variant: AppIconVariant) {
         val pm = context.packageManager
         try {
+            if (variant.isDisguise) AppUpdateNotifier.cancel(context)
             pm.setComponentEnabledSetting(
                 aliasComponent(context, variant),
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
@@ -52,6 +53,7 @@ object AppIconManager {
                 )
             }
             MmkvManager.encodeSettings(AppConfig.PREF_APP_ICON, variant.prefValue)
+            if (variant.isDisguise) AppUpdateNotifier.cancel(context)
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to apply app icon variant ${variant.prefValue}", e)
         }

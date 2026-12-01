@@ -33,16 +33,23 @@ class DecoyCalculatorActivity : BaseActivity() {
     private var titleTapCount = 0
     private var firstTitleTapAt = 0L
 
-    private companion object {
-        const val RESET_TAP_COUNT = 10
-        const val RESET_WINDOW_MS = 10_000L
+    companion object {
+        internal const val ACTION_OPEN_UPDATES = "com.v2ray.ang.action.OPEN_UPDATES"
+        private const val RESET_TAP_COUNT = 10
+        private const val RESET_WINDOW_MS = 10_000L
+    }
+
+    private fun openClient() {
+        val openUpdates = intent.action == ACTION_OPEN_UPDATES
+        if (openUpdates) intent.action = null
+        startActivity(Intent(this, if (openUpdates) UpdatesActivity::class.java else MainActivity::class.java))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         if (!DecoyManager.isActive()) {
-            startActivity(Intent(this, MainActivity::class.java))
+            openClient()
             finish()
             return
         }
@@ -120,7 +127,7 @@ class DecoyCalculatorActivity : BaseActivity() {
                 if (DecoyManager.matchesUnlock(expression)) {
                     expression = ""
                     render()
-                    startActivity(Intent(this, MainActivity::class.java))
+                    openClient()
                     return
                 }
                 SimpleExpression.evaluate(expression)?.let { expression = plain(it) }
