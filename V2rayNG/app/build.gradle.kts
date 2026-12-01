@@ -205,10 +205,9 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
-        // Compressed dex in the two-ABI APK: stored, it alone is ~18 MB, and the universal build
-        // has to stay under the 50 MB a Telegram bot may upload.
+        // Keep every asset in the compact distribution; compress dex instead of omitting content.
         dex {
-            useLegacyPackaging = universalBuild
+            useLegacyPackaging = universalBuild || (properties["COMPACT_APK"] as? String) == "true"
         }
     }
 
