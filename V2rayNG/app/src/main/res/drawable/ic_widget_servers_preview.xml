@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="232dp" android:height="224dp"
+    android:viewportWidth="232" android:viewportHeight="224">
+    <path android:fillColor="@color/widget_surface" android:pathData="M28,0 H204 Q232,0 232,28 V196 Q232,224 204,224 H28 Q0,224 0,196 V28 Q0,0 28,0 Z" />
+    <path android:fillColor="@color/widget_surface_high" android:pathData="M196,15 A23,23 0,1 1,196 61 A23,23 0,1 1,196 15 M22,108 H210 Q222,108 222,120 V144 Q222,156 210,156 H22 Q10,156 10,144 V120 Q10,108 22,108 Z M22,159 H210 Q222,159 222,171 V195 Q222,207 210,207 H22 Q10,207 10,195 V171 Q10,159 22,159 Z" />
+    <path android:fillColor="@color/widget_quiet" android:pathData="M24,68 H115 Q129,68 129,82 V89 Q129,103 115,103 H24 Q10,103 10,89 V82 Q10,68 24,68 Z" />
+    <path android:strokeColor="@color/widget_ink" android:strokeWidth="2" android:strokeLineCap="round" android:pathData="M196,27 V36 M189,31 A10,10 0,1 0,203 31" />
+    <path android:strokeColor="@color/widget_muted" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M20,29 H131 M20,46 H82 M25,85 H103 M53,132 H165 M53,183 H151" />
+    <path android:fillColor="@color/widget_primary" android:pathData="M34,123 A9,9 0,1 1,34 141 A9,9 0,1 1,34 123 M34,174 A9,9 0,1 1,34 192 A9,9 0,1 1,34 174" />
+</vector>

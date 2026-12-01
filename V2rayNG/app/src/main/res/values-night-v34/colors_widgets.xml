@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_surface">@android:color/system_surface_container_low_dark</color>
+    <color name="widget_surface_high">@android:color/system_surface_container_high_dark</color>
+    <color name="widget_ink">@android:color/system_on_surface_dark</color>
+    <color name="widget_muted">@android:color/system_on_surface_variant_dark</color>
+    <color name="widget_primary">@android:color/system_primary_dark</color>
+    <color name="widget_on_primary">@android:color/system_on_primary_dark</color>
+    <color name="widget_quiet">@android:color/system_secondary_container_dark</color>
+    <color name="widget_on_quiet">@android:color/system_on_secondary_container_dark</color>
+    <color name="widget_outline">@android:color/system_outline_dark</color>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_power_face" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:layout_gravity="center" android:duplicateParentState="true">
+    <FrameLayout android:id="@+id/widget_power_motion_slot" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:importantForAccessibility="noHideDescendants" />
+    <ImageView android:id="@+id/widget_power_icon" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/ic_widget_power" android:scaleType="center"
+        android:duplicateParentState="true" android:importantForAccessibility="no" />
+</FrameLayout>

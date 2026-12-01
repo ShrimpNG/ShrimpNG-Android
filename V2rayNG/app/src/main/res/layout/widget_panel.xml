@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:layout_gravity="center" android:orientation="horizontal" android:gravity="center_vertical"
+        android:background="@drawable/bg_widget_surface" android:padding="5dp" android:paddingStart="12dp">
+        <include layout="@layout/widget_panel_label" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
+        <ImageView android:id="@+id/widget_choose" android:layout_width="48dp" android:layout_height="48dp" android:layout_marginStart="5dp"
+            android:background="@drawable/bg_widget_choose_face" android:src="@drawable/ic_widget_choose" android:scaleType="center" />
+        <FrameLayout android:id="@id/widget_power" android:layout_width="54dp" android:layout_height="54dp" android:layout_marginStart="5dp"
+            android:background="@drawable/bg_widget_power_tonal_off">
+            <include layout="@layout/widget_power_face" />
+        </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

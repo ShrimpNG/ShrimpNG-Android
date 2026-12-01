@@ -314,7 +314,17 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:paddingHorizontal="4dp"
                         android:text="@string/theme_emoji_apple" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_emoji_twemoji"
+                        style="?attr/materialButtonOutlinedStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:paddingHorizontal="4dp"
+                        android:text="@string/theme_emoji_twemoji" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_emoji_system"
@@ -322,6 +332,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:paddingHorizontal="4dp"
                         android:text="@string/theme_emoji_system" />
                 </com.google.android.material.button.MaterialButtonToggleGroup>
 

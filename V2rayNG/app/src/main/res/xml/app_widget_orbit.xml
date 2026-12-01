@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/widget_orbit"
+    android:previewLayout="@layout/widget_orbit"
+    android:minWidth="144dp"
+    android:minHeight="144dp"
+    android:minResizeWidth="48dp"
+    android:minResizeHeight="48dp"
+    android:maxResizeHeight="224dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:configure="com.v2ray.ang.widget.WidgetSettingsActivity"
+    android:widgetFeatures="reconfigurable|configuration_optional"
+    android:widgetCategory="home_screen" />

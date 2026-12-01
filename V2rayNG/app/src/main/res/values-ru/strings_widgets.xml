@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_adaptive">Подключение</string>
+    <string name="widget_mini">Мини</string>
+    <string name="widget_orbit">Орбита</string>
+    <string name="widget_panel">Панель</string>
+    <string name="widget_connect">Отключено. Подключить</string>
+    <string name="widget_disconnect">Подключено. Отключить</string>
+    <string name="widget_no_profile">Выбрать профиль</string>
+    <string name="widget_open_named">Открыть приложение. Профиль: %1$s</string>
+    <string name="widget_select_named">Выбрать профиль %1$s</string>
+    <string name="widget_servers">Серверы виджета</string>
+    <string name="widget_server_settings">Серверы для этого виджета</string>
+    <string name="widget_configure_list">Настроить список</string>
+    <string name="widget_empty">Отметь серверы в настройках виджета.</string>
+    <string name="widget_save">Сохранить</string>
+    <string name="widget_search_profiles">Поиск профилей</string>
+    <string name="widget_pick_limit">Можно выбрать до %1$d профилей</string>
+    <string name="widget_list_title">Серверы</string>
+    <string name="widget_list_groups">Подписки</string>
+    <string name="widget_list_no_groups">Нет подписок</string>
+    <string name="widget_list_no_servers">В этой подписке нет серверов</string>
+    <string name="widget_list_choose_group">%1$s. Выбрать подписку</string>
+    <string name="widget_list_selected_row">%1$s, выбрано</string>
+    <string name="widget_list_unnamed_server">Сервер без названия</string>
+</resources>

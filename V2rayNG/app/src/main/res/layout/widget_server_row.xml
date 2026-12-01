@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_server_row" android:layout_width="match_parent" android:layout_height="48dp" android:minHeight="48dp"
+    android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="12dp" android:paddingEnd="12dp"
+    android:background="@drawable/bg_widget_server_row">
+    <FrameLayout android:id="@+id/widget_server_row_flag" android:layout_width="26dp" android:layout_height="26dp"
+        android:layout_marginEnd="10dp" android:importantForAccessibility="noHideDescendants">
+        <TextView android:id="@+id/widget_server_row_flag_text" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textSize="20sp" />
+        <ImageView android:id="@+id/widget_server_row_flag_image" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="fitCenter" />
+    </FrameLayout>
+    <TextView android:id="@+id/widget_server_row_title" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:includeFontPadding="false" android:ellipsize="end" android:maxLines="1"
+        android:textSize="15sp" android:textColor="@color/widget_ink" />
+    <ImageView android:id="@+id/widget_server_row_mark" android:layout_width="16dp" android:layout_height="16dp"
+        android:layout_marginStart="6dp" android:src="@drawable/ic_widget_servers_check" android:importantForAccessibility="no" />
+</LinearLayout>

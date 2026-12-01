@@ -92,19 +92,28 @@ class AppIconActivity : BaseActivity() {
         }
     }
 
-    /** AMOLED only does anything while the theme is dark, so it is greyed out under "Light". */
     /**
      * EmojiCompat is set up once per process, so a change waits for a restart; the row offering it
      * shows only while the choice differs from what is on screen.
      */
     private fun setUpEmoji() {
         binding.toggleEmojiStyle.check(
-            if (EmojiStyle.current() == EmojiStyle.Style.APPLE) R.id.btn_emoji_apple else R.id.btn_emoji_system
+            when (EmojiStyle.current()) {
+                EmojiStyle.Style.APPLE -> R.id.btn_emoji_apple
+                EmojiStyle.Style.TWEMOJI -> R.id.btn_emoji_twemoji
+                EmojiStyle.Style.SYSTEM -> R.id.btn_emoji_system
+            }
         )
         renderEmojiRestart()
         binding.toggleEmojiStyle.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
-            EmojiStyle.set(if (checkedId == R.id.btn_emoji_apple) EmojiStyle.Style.APPLE else EmojiStyle.Style.SYSTEM)
+            val style = when (checkedId) {
+                R.id.btn_emoji_apple -> EmojiStyle.Style.APPLE
+                R.id.btn_emoji_twemoji -> EmojiStyle.Style.TWEMOJI
+                R.id.btn_emoji_system -> EmojiStyle.Style.SYSTEM
+                else -> return@addOnButtonCheckedListener
+            }
+            EmojiStyle.set(application, style)
             renderEmojiRestart()
         }
         binding.btnEmojiRestart.setOnClickListener { restartApp() }
@@ -114,7 +123,7 @@ class AppIconActivity : BaseActivity() {
         binding.rowEmojiRestart.visibility =
             if (EmojiStyle.current() != EmojiStyle.active) View.VISIBLE else View.GONE
         val error = when {
-            EmojiStyle.active != EmojiStyle.Style.APPLE -> null
+            EmojiStyle.active == EmojiStyle.Style.SYSTEM -> null
             EmojiStyle.loadError != null -> EmojiStyle.loadError
             !EmojiStyle.loaderRan -> getString(R.string.theme_emoji_not_started)
             else -> null
@@ -135,6 +144,7 @@ class AppIconActivity : BaseActivity() {
         Runtime.getRuntime().exit(0)
     }
 
+    /** AMOLED only applies to a dark theme; the switch is disabled under Light. */
     private fun renderAmoled(mode: String) {
         val applicable = mode != "1"
         binding.switchAmoled.isChecked = ThemeManager.isAmoled()

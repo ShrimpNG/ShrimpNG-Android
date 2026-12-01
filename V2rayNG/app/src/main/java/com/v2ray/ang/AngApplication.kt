@@ -54,7 +54,7 @@ class AngApplication : MultiDexApplication() {
 
         // Once, from the UI process: the daemon and :bg processes run this onCreate too.
         if (currentProcessName() == packageName) {
-            // UI process only: the VPN daemon draws no text.
+            // Only UI text views need EmojiCompat; widgets render from the shared image assets.
             EmojiStyle.install(this)
             GeoAssetUpdater.schedule(this)
             AppUpdateManager.schedule(this)

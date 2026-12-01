@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:padding="5dp" android:background="@drawable/bg_widget_surface">
+    <ImageView android:id="@id/widget_power" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="3"
+            android:background="@drawable/bg_widget_mini_off" android:src="@drawable/ic_widget_power" android:scaleType="center" />
+    <ImageView android:id="@id/widget_choose" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="2" android:layout_marginStart="6dp"
+            android:background="@drawable/bg_widget_choose_face" android:src="@drawable/ic_widget_choose" android:scaleType="center" />
+</LinearLayout>

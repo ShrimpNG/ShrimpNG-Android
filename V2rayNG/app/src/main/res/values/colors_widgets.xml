@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_surface">#F1FBFF</color>
+    <color name="widget_orbit_off">#789BA3</color>
+    <color name="widget_surface_high">#DDEBF0</color>
+    <color name="widget_ink">#003844</color>
+    <color name="widget_muted">#3D5661</color>
+    <color name="widget_primary">#006975</color>
+    <color name="widget_on_primary">#ECFCFF</color>
+    <color name="widget_quiet">#DFEDF3</color>
+    <color name="widget_on_quiet">#003844</color>
+    <color name="widget_outline">#7894A1</color>
+</resources>

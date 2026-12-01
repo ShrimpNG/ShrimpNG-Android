@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <!-- Give the launcher a transparent transition background for this multi-shape widget.
+         Otherwise it can supply a rounded rectangle behind the disc and floating controls. -->
+    <FrameLayout android:id="@android:id/background" android:layout_width="156dp" android:layout_height="156dp"
+        android:layout_gravity="center" android:layoutDirection="ltr"
+        android:background="@android:color/transparent" android:clipToOutline="true">
+        <FrameLayout android:id="@+id/widget_disk" android:layout_width="137dp" android:layout_height="137dp"
+            android:layout_marginLeft="7dp" android:layout_marginTop="19dp" android:background="@drawable/bg_widget_disk">
+            <ImageView android:id="@+id/widget_orbit_caption" android:layout_width="match_parent" android:layout_height="match_parent"
+                android:scaleType="fitXY" android:tint="@color/widget_ink" android:importantForAccessibility="no" />
+            <ImageView android:id="@+id/widget_orbit_caption_emoji" android:layout_width="match_parent" android:layout_height="match_parent"
+                android:scaleType="fitXY" android:importantForAccessibility="no" />
+            <FrameLayout android:id="@+id/widget_orbit_name_target" android:layout_width="84dp" android:layout_height="69dp"
+                android:layout_gravity="left|bottom" android:visibility="gone" />
+            <FrameLayout android:id="@+id/widget_profile" android:layout_width="60dp" android:layout_height="60dp"
+                android:layout_gravity="center">
+                <TextView android:id="@+id/widget_center_flag_text" android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:gravity="center" android:includeFontPadding="false" android:importantForAccessibility="no"
+                    android:maxLines="1" android:text="@string/widget_no_flag" android:textSize="44sp" />
+                <ImageView android:id="@+id/widget_center_flag_image" android:layout_width="51dp" android:layout_height="51dp"
+                    android:layout_gravity="center" android:scaleType="fitCenter" android:visibility="gone" android:importantForAccessibility="no" />
+            </FrameLayout>
+        </FrameLayout>
+        <FrameLayout android:id="@+id/widget_pick_one" android:layout_width="48dp" android:layout_height="48dp"
+            android:layout_marginTop="23dp" android:background="@drawable/bg_widget_pick" android:visibility="invisible">
+            <TextView android:id="@+id/widget_pick_one_text" android:layout_width="match_parent" android:layout_height="match_parent"
+                android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textSize="27sp" android:importantForAccessibility="no" />
+            <ImageView android:id="@+id/widget_pick_one_image" android:layout_width="31dp" android:layout_height="31dp"
+                android:layout_gravity="center" android:scaleType="fitCenter" android:visibility="gone" android:importantForAccessibility="no" />
+        </FrameLayout>
+        <FrameLayout android:id="@+id/widget_pick_two" android:layout_width="48dp" android:layout_height="48dp"
+            android:layout_marginLeft="51dp" android:layout_marginTop="9dp" android:background="@drawable/bg_widget_pick" android:visibility="invisible">
+            <TextView android:id="@+id/widget_pick_two_text" android:layout_width="match_parent" android:layout_height="match_parent"
+                android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textSize="27sp" android:importantForAccessibility="no" />
+            <ImageView android:id="@+id/widget_pick_two_image" android:layout_width="31dp" android:layout_height="31dp"
+                android:layout_gravity="center" android:scaleType="fitCenter" android:visibility="gone" android:importantForAccessibility="no" />
+        </FrameLayout>
+        <FrameLayout android:id="@+id/widget_pick_three" android:layout_width="48dp" android:layout_height="48dp"
+            android:layout_marginLeft="102dp" android:background="@drawable/bg_widget_pick" android:visibility="invisible">
+            <TextView android:id="@+id/widget_pick_three_text" android:layout_width="match_parent" android:layout_height="match_parent"
+                android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:textSize="27sp" android:importantForAccessibility="no" />
+            <ImageView android:id="@+id/widget_pick_three_image" android:layout_width="31dp" android:layout_height="31dp"
+                android:layout_gravity="center" android:scaleType="fitCenter" android:visibility="gone" android:importantForAccessibility="no" />
+        </FrameLayout>
+        <FrameLayout android:id="@id/widget_power" android:layout_width="52dp" android:layout_height="52dp" android:layout_gravity="right|bottom" android:layout_marginBottom="6dp"
+            android:background="@drawable/bg_widget_orbit_power_off">
+            <include layout="@layout/widget_power_face" />
+        </FrameLayout>
+    </FrameLayout>
+</FrameLayout>

@@ -848,7 +848,6 @@
         <item quantity="other">%d записи</item>
     </plurals>
     <string name="theme_section_emoji">Эмодзи</string>
-    <string name="theme_emoji_apple">Стандартные (iOS)</string>
     <string name="theme_emoji_system">Системные</string>
     <string name="theme_emoji_restart_hint">Применится после перезапуска приложения</string>
     <string name="theme_emoji_restart">Перезапустить</string>

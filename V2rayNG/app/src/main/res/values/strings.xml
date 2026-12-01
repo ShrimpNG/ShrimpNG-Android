@@ -851,7 +851,8 @@
         <item quantity="other">%d records</item>
     </plurals>
     <string name="theme_section_emoji">Emoji</string>
-    <string name="theme_emoji_apple">Standard (iOS)</string>
+    <string name="theme_emoji_apple" translatable="false">Apple</string>
+    <string name="theme_emoji_twemoji" translatable="false">Twemoji</string>
     <string name="theme_emoji_system">System</string>
     <string name="theme_emoji_restart_hint">Takes effect after the app restarts</string>
     <string name="theme_emoji_restart">Restart</string>

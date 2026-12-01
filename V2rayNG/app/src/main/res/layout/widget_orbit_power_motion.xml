@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An indeterminate host view runs an Animatable only while visible. This is decorative. -->
+<ProgressBar xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:indeterminateOnly="true" android:indeterminate="true" android:indeterminateDrawable="@drawable/avd_widget_orbit_power_flower"
+    android:minWidth="0dp" android:minHeight="0dp" android:maxWidth="64dp" android:maxHeight="64dp"
+    android:padding="0dp" android:indeterminateTint="@color/widget_primary" android:indeterminateTintMode="src_in"
+    android:focusable="false" android:importantForAccessibility="no" />

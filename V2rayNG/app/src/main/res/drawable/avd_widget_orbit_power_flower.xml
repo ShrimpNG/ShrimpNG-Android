@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_widget_orbit_power_flower">
+    <target android:name="face" android:animation="@animator/widget_orbit_flower_morph" />
+    <target android:name="turn" android:animation="@animator/widget_orbit_flower_turn" />
+</animated-vector>

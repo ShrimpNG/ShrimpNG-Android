@@ -7,6 +7,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AngApplication
 import com.v2ray.ang.R
 import com.v2ray.ang.core.CoreConfigManager
+import com.v2ray.ang.receiver.WidgetProvider
 import com.v2ray.ang.dto.SubscriptionUpdateResult
 import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.dto.entities.ProfileItem
@@ -700,6 +701,7 @@ object AngConfigManager {
                 // selection moved to a GUID it has never seen — and a tap on any row selects a
                 // GUID that no longer exists.
                 MessageUtil.sendMsg2UI(AngApplication.application, AppConfig.MSG_SUBSCRIPTION_UPDATED, it.guid)
+                WidgetProvider.refresh(AngApplication.application)
                 return SubscriptionUpdateResult(
                     configCount = count,
                     successCount = 1

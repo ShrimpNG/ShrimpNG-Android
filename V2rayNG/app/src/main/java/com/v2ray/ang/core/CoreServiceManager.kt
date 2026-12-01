@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.system.OsConstants
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
@@ -32,6 +33,7 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
+import com.v2ray.ang.receiver.WidgetProvider
 import com.v2ray.ang.root.RootFirewall
 import com.v2ray.ang.root.RootManager
 import com.v2ray.ang.service.CoreProxyOnlyService
@@ -71,6 +73,13 @@ object CoreServiceManager {
 
     @Volatile
     private var currentGuid: String? = null
+
+    internal data class WidgetSession(val guid: String, val remarks: String, val elapsedBase: Long)
+
+    // In the daemon only. A server swap keeps the base of the same connection.
+    @Volatile
+    internal var widgetSession: WidgetSession? = null
+        private set
 
     /** Settling time before judging whether the tunnel actually carries traffic. */
     private const val FINGERPRINT_PROBE_DELAY_MS = 2000L
@@ -468,6 +477,7 @@ object CoreServiceManager {
 
         // Before the UI hears of it: the settings' core line reads it on that message.
         publishRunningCore()
+        publishWidgetSession(service, guid, config.remarks)
         MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
         // Raised here rather than in MainViewModel's receiver, which only exists while the app is
         // on screen: connecting from the tile, the widget or a shortcut used to confirm nothing at
@@ -494,6 +504,11 @@ object CoreServiceManager {
     private fun publishRunningCore() {
         val running = if (RynetCore.isRunning) AppConfig.CORE_ENGINE_RYNET else AppConfig.CORE_ENGINE_XRAY
         MmkvManager.encodeSettings(AppConfig.PREF_CORE_ENGINE_RUNNING, "$running:${android.os.Process.myPid()}")
+    }
+
+    private fun publishWidgetSession(context: Context, guid: String, remarks: String) {
+        widgetSession = WidgetSession(guid, remarks, widgetSession?.elapsedBase ?: SystemClock.elapsedRealtime())
+        WidgetProvider.refresh(context)
     }
 
     /** Where the browser dialer of this profile listens, or "" when it uses none. */
@@ -601,6 +616,8 @@ object CoreServiceManager {
         }
 
         MmkvManager.encodeSettings(AppConfig.PREF_CORE_ENGINE_RUNNING, "")
+        widgetSession = null
+        WidgetProvider.refresh(service)
         MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_STOP_SUCCESS, "")
         MmkvManager.encodeSettings(AppConfig.PREF_CORE_ACTIVE, false)
         ConnectionTimer.markStopped()
@@ -963,6 +980,7 @@ object CoreServiceManager {
         // On the main thread, like the start and the stop these pieces otherwise only meet there.
         mainHandler.post {
             if (generation != stopGeneration) return@post
+            publishWidgetSession(service, guid, config.remarks)
             startBrowserDialer(service, config, dialerAddr)
             NotificationManager.showNotification(config)
             if (serverChanged) {

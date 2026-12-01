@@ -39,6 +39,7 @@ import com.v2ray.ang.handler.ChainManager
 import com.v2ray.ang.handler.ConnectionTimer
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
+import com.v2ray.ang.receiver.WidgetProvider
 import com.v2ray.ang.ui.widget.ExpressiveMotion
 import com.v2ray.ang.ui.widget.RefreshSpin
 import com.v2ray.ang.util.SubscriptionExpiry
@@ -157,6 +158,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         super.onResume()
         ensureActiveSubscription()
         refreshServerList()
+        WidgetProvider.refresh(ownerActivity)
     }
 
     fun clearTransientUi() {
@@ -795,6 +797,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
         val selected = MmkvManager.getSelectServer()
         if (guid != selected) {
             MmkvManager.setSelectServer(guid)
+            WidgetProvider.refresh(ownerActivity)
             if (mainViewModel.isRunning.value == true) {
                 ownerActivity.restartV2Ray()
             }

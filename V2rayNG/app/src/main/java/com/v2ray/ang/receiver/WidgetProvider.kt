@@ -1,95 +1,114 @@
 package com.v2ray.ang.receiver
 
-import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.widget.RemoteViews
-import com.v2ray.ang.AppConfig
-import com.v2ray.ang.R
-import com.v2ray.ang.core.CoreServiceManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.ViewConfiguration
+import com.v2ray.ang.widget.LauncherWidgets
+import com.v2ray.ang.widget.ServerListWidgets
+import com.v2ray.ang.widget.ServerWidgetData
+import com.v2ray.ang.widget.WidgetActionActivity
+import com.v2ray.ang.widget.WidgetNameTap
+import com.v2ray.ang.widget.WidgetProfiles
 
-class WidgetProvider : AppWidgetProvider() {
-    /**
-     * This method is called every time the widget is updated.
-     * It updates the widget background based on the V2Ray service running state.
-     *
-     * @param context The Context in which the receiver is running.
-     * @param appWidgetManager The AppWidgetManager instance.
-     * @param appWidgetIds The appWidgetIds for which an update is needed.
-     */
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        super.onUpdate(context, appWidgetManager, appWidgetIds)
-        updateWidgetBackground(context, appWidgetManager, appWidgetIds, CoreServiceManager.isRunning())
-    }
-
-    /**
-     * Updates the widget background based on whether the V2Ray service is running.
-     *
-     * @param context The Context in which the receiver is running.
-     * @param appWidgetManager The AppWidgetManager instance.
-     * @param appWidgetIds The appWidgetIds for which an update is needed.
-     * @param isRunning Boolean indicating if the V2Ray service is running.
-     */
-    private fun updateWidgetBackground(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray, isRunning: Boolean) {
-        val remoteViews = RemoteViews(context.packageName, R.layout.widget_switch)
-        val intent = Intent(context, WidgetProvider::class.java)
-        intent.action = AppConfig.BROADCAST_ACTION_WIDGET_CLICK
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            R.id.layout_switch,
-            intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        remoteViews.setOnClickPendingIntent(R.id.layout_switch, pendingIntent)
-        if (isRunning) {
-            remoteViews.setInt(R.id.image_switch, "setImageResource", R.drawable.ic_stop_24dp)
-            remoteViews.setInt(R.id.layout_background, "setBackgroundResource", R.drawable.ic_rounded_corner_active)
-        } else {
-            remoteViews.setInt(R.id.image_switch, "setImageResource", R.drawable.ic_play_24dp)
-            remoteViews.setInt(R.id.layout_background, "setBackgroundResource", R.drawable.ic_rounded_corner_inactive)
-        }
-
-        for (appWidgetId in appWidgetIds) {
-            appWidgetManager.updateAppWidget(appWidgetId, remoteViews)
-        }
-    }
-
-    /**
-     * This method is called when the BroadcastReceiver is receiving an Intent broadcast.
-     * It handles widget click actions and updates the widget background based on the V2Ray service state.
-     *
-     * @param context The Context in which the receiver is running.
-     * @param intent The Intent being received.
-     */
+/** The original power widget's component is the entry point for the resizable widget. */
+class WidgetProvider : LauncherWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (AppConfig.BROADCAST_ACTION_WIDGET_CLICK == intent.action) {
-            if (CoreServiceManager.isRunning()) {
-                CoreServiceManager.stopVService(context)
-            } else {
-                CoreServiceManager.startVServiceFromToggle(context)
+        when (intent.action) {
+            REFRESH, Intent.ACTION_LOCALE_CHANGED -> {
+                LauncherWidgets.updateAll(context)
+                ServerListWidgets.updateAll(context)
             }
-        } else if (AppConfig.BROADCAST_ACTION_ACTIVITY == intent.action) {
-            AppWidgetManager.getInstance(context)?.let { manager ->
-                when (intent.getIntExtra("key", 0)) {
-                    AppConfig.MSG_STATE_RUNNING, AppConfig.MSG_STATE_START_SUCCESS -> {
-                        updateWidgetBackground(
-                            context, manager, manager.getAppWidgetIds(ComponentName(context, WidgetProvider::class.java)),
-                            true
-                        )
-                    }
+            PROFILE_NAME_TAP -> handleNameTap(context.applicationContext, intent)
+        }
+    }
 
-                    AppConfig.MSG_STATE_NOT_RUNNING, AppConfig.MSG_STATE_START_FAILURE, AppConfig.MSG_STATE_STOP_SUCCESS -> {
-                        updateWidgetBackground(
-                            context, manager, manager.getAppWidgetIds(ComponentName(context, WidgetProvider::class.java)),
-                            false
-                        )
-                    }
-                }
+    companion object {
+        private const val REFRESH = "com.v2ray.ang.widget.REFRESH"
+        internal const val PROFILE_NAME_TAP = "com.v2ray.ang.widget.PROFILE_NAME_TAP"
+        private val timeout = ViewConfiguration.getDoubleTapTimeout().toLong()
+        private val taps = WidgetNameTap(timeout)
+        private val handler = Handler(Looper.getMainLooper())
+        private var singleTap: Runnable? = null
+
+        private fun handleNameTap(context: Context, intent: Intent) {
+            val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+            val target = intent.data?.lastPathSegment ?: return
+            val provider = AppWidgetManager.getInstance(context)?.getAppWidgetInfo(id)?.provider
+            if (!LauncherWidgets.supportsProvider(context, provider)) return
+
+            singleTap?.let(handler::removeCallbacks)
+            singleTap = null
+            if (taps.record(id, target, SystemClock.uptimeMillis())) {
+                launchProfileAction(context, id, WidgetActionActivity.EDIT)
+            } else {
+                // Keep Home visible so the launcher can deliver a second click. The launch is a
+                // direct response to the foreground launcher's widget PendingIntent.
+                singleTap = Runnable {
+                    cancelNameTap()
+                    launchProfileAction(context, id, WidgetActionActivity.OPEN)
+                }.also { handler.postDelayed(it, timeout) }
             }
         }
+
+        private fun launchProfileAction(context: Context, id: Int, action: String) {
+            context.startActivity(Intent(context, WidgetActionActivity::class.java).setAction(action)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+        }
+
+        internal fun cancelNameTap() {
+            singleTap?.let(handler::removeCallbacks)
+            singleTap = null
+            taps.clear()
+        }
+
+        internal fun refresh(context: Context) {
+            if (!LauncherWidgets.hasWidgets(context) && !ServerListWidgets.hasWidgets(context)) return
+            context.sendBroadcast(Intent(context, WidgetProvider::class.java).setAction(REFRESH))
+        }
+    }
+}
+
+class OrbitWidgetProvider : LauncherWidgetProvider()
+class PanelWidgetProvider : LauncherWidgetProvider()
+
+class ServersWidgetProvider : AppWidgetProvider() {
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        ServerListWidgets.handle(context, intent)
+    }
+
+    override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
+        ServerListWidgets.update(context, manager, appWidgetIds)
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+        onUpdate(context, manager, intArrayOf(id))
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        appWidgetIds.forEach(ServerWidgetData::delete)
+    }
+}
+
+abstract class LauncherWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
+        LauncherWidgets.update(context, manager, ComponentName(context, javaClass), appWidgetIds)
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+        onUpdate(context, manager, intArrayOf(id))
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        appWidgetIds.forEach(WidgetProfiles::delete)
     }
 }

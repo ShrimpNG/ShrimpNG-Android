@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.enums.AppIconVariant
+import com.v2ray.ang.receiver.WidgetProvider
 import com.v2ray.ang.ui.MainActivity
 import com.v2ray.ang.util.LogUtil
 
@@ -54,6 +55,7 @@ object AppIconManager {
             }
             MmkvManager.encodeSettings(AppConfig.PREF_APP_ICON, variant.prefValue)
             if (variant.isDisguise) AppUpdateNotifier.cancel(context)
+            WidgetProvider.refresh(context)
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to apply app icon variant ${variant.prefValue}", e)
         }

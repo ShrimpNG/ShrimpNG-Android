@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_adaptive">Connection</string>
+    <string name="widget_mini">Mini</string>
+    <string name="widget_orbit">Orbit</string>
+    <string name="widget_panel">Panel</string>
+    <string name="widget_connect">Disconnected. Connect</string>
+    <string name="widget_disconnect">Connected. Disconnect</string>
+    <string name="widget_no_profile">Choose a profile</string>
+    <string name="widget_no_flag" translatable="false">🌐</string>
+    <string name="widget_open_named">Open app. Profile: %1$s</string>
+    <string name="widget_select_named">Choose profile %1$s</string>
+    <string name="widget_servers">Widget servers</string>
+    <string name="widget_server_settings">Servers for this widget</string>
+    <string name="widget_configure_list">Configure list</string>
+    <string name="widget_empty">Choose servers in the widget settings.</string>
+    <string name="widget_save">Save</string>
+    <string name="widget_search_profiles">Search profiles</string>
+    <string name="widget_pick_limit">Choose up to %1$d profiles</string>
+    <string name="widget_list_title">Servers</string>
+    <string name="widget_list_groups">Subscriptions</string>
+    <string name="widget_list_no_groups">No subscriptions</string>
+    <string name="widget_list_no_servers">No servers in this subscription</string>
+    <string name="widget_list_choose_group">%1$s. Choose a subscription</string>
+    <string name="widget_list_selected_row">%1$s, selected</string>
+    <string name="widget_list_unnamed_server">Unnamed server</string>
+</resources>

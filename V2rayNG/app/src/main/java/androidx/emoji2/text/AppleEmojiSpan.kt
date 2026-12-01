@@ -6,7 +6,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 
 /**
- * An emoji drawn as an image (ShrimpNG's bundled Apple set) instead of as a glyph of the emoji
+ * An emoji drawn from the selected bundled image set instead of as a glyph of the emoji
  * font. Lives in androidx.emoji2.text because [EmojiSpan]'s constructor is package-private: the
  * public way in is EmojiCompat.Config.setSpanFactory, which still wants an EmojiSpan back.
  *

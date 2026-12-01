@@ -24,6 +24,7 @@ class PackageReplacedReceiver : BroadcastReceiver() {
         AppUpdateManager.onPackageReplaced(context)
         AppUpdateNotifier.cancel(context)
         AppUpdateManager.schedule(context)
+        WidgetProvider.refresh(context)
 
         val reconnect = MmkvManager.decodeSettingsBool(AppConfig.PREF_UPDATE_RECONNECT, false)
         MmkvManager.encodeSettings(AppConfig.PREF_UPDATE_RECONNECT, false)

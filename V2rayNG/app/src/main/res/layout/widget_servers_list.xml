@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/bg_widget_surface" android:clipToOutline="true"
+    android:padding="10dp">
+
+    <LinearLayout android:id="@+id/widget_servers_top" android:layout_width="match_parent" android:layout_height="58dp"
+        android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="9dp" android:paddingEnd="4dp">
+        <LinearLayout android:id="@+id/widget_servers_header" android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1" android:layout_marginEnd="9dp" android:gravity="center_vertical" android:orientation="vertical">
+            <TextView android:id="@+id/widget_servers_active" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:ellipsize="end" android:maxLines="1" android:includeFontPadding="false"
+                android:fontFamily="sans-serif-medium" android:textSize="19sp" android:textColor="@color/widget_ink"
+                android:text="@string/widget_no_profile" />
+            <TextView android:id="@+id/widget_servers_status" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="2dp" android:ellipsize="end" android:maxLines="1" android:includeFontPadding="false"
+                android:textSize="12sp" android:textColor="@color/widget_muted" android:text="@string/connection_not_connected" />
+        </LinearLayout>
+        <FrameLayout android:id="@id/widget_power" android:layout_width="48dp" android:layout_height="48dp"
+            android:background="@drawable/bg_widget_power_tonal_off">
+            <include layout="@layout/widget_power_face" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <FrameLayout android:id="@+id/widget_servers_nav" android:layout_width="match_parent" android:layout_height="48dp"
+        android:paddingStart="3dp" android:paddingEnd="3dp">
+        <TextView android:id="@+id/widget_servers_nav_title" style="@style/WidgetServersChip"
+            android:layout_width="wrap_content" android:layout_height="40dp" android:layout_gravity="center_vertical|start"
+            android:minWidth="48dp" android:maxWidth="174dp" android:drawableEnd="@drawable/ic_widget_servers_down"
+            android:drawablePadding="6dp" android:background="@drawable/bg_widget_choose_face" android:visibility="gone" />
+
+        <LinearLayout android:id="@+id/widget_servers_nav_chips" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone">
+            <TextView android:id="@+id/widget_servers_chip_first" style="@style/WidgetServersChip"
+                android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1" />
+            <TextView android:id="@+id/widget_servers_chip_second" style="@style/WidgetServersChip"
+                android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1" android:layout_marginStart="5dp" />
+            <ImageView android:id="@+id/widget_servers_more" android:layout_width="48dp" android:layout_height="48dp"
+                android:layout_marginStart="5dp" android:scaleType="center" android:background="@drawable/bg_widget_server_chip"
+                android:src="@drawable/ic_widget_servers_more" android:contentDescription="@string/widget_list_groups" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/widget_servers_nav_back" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone">
+            <TextView android:id="@+id/widget_servers_back" style="@style/WidgetServersChip"
+                android:layout_width="wrap_content" android:layout_height="40dp" android:drawableStart="@drawable/ic_widget_servers_back"
+                android:drawablePadding="6dp" android:background="@drawable/bg_widget_choose_face" android:text="@string/widget_list_title" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginStart="9dp" android:ellipsize="end" android:maxLines="1"
+                android:textSize="12sp" android:textColor="@color/widget_muted" android:text="@string/widget_list_groups" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:layout_marginTop="6dp">
+        <ListView android:id="@+id/widget_servers_list" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:divider="@android:color/transparent" android:dividerHeight="3dp"
+            android:listSelector="@android:color/transparent" android:scrollbarStyle="insideOverlay" />
+        <TextView android:id="@+id/widget_servers_empty" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:gravity="center" android:padding="8dp" android:textSize="13sp" android:textColor="@color/widget_muted"
+            android:visibility="gone" />
+    </FrameLayout>
+</LinearLayout>

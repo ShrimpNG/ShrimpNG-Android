@@ -327,17 +327,71 @@
 
         <receiver
             android:name=".receiver.WidgetProvider"
-            android:exported="true"
+            android:exported="false"
+            android:label="@string/widget_mini"
             android:process=":RunSoLibV2RayDaemon">
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/app_widget_provider" />
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="${applicationId}.action.widget.click" />
-                <action android:name="${applicationId}.action.activity" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.LOCALE_CHANGED" />
             </intent-filter>
         </receiver>
+        <!-- Keep the same provider components so their existing pins and selections survive. -->
+        <receiver
+            android:name=".receiver.OrbitWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_orbit"
+            android:process=":RunSoLibV2RayDaemon">
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/app_widget_orbit" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".receiver.PanelWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_panel"
+            android:process=":RunSoLibV2RayDaemon">
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/app_widget_panel" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".receiver.ServersWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_list_title"
+            android:process=":RunSoLibV2RayDaemon">
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/app_widget_servers" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".widget.ServerWidgetRowsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS"
+            android:process=":RunSoLibV2RayDaemon" />
+        <activity
+            android:name=".widget.WidgetActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":RunSoLibV2RayDaemon"
+            android:taskAffinity="${applicationId}.widgets"
+            android:theme="@style/AppThemeDayNight.NoActionBar.Translucent" />
+        <activity
+            android:name=".widget.WidgetSettingsActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@style/AppThemeDayNight.NoActionBar.Translucent">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
         <!-- The package installer's answer to an in-app update session. -->
         <receiver
             android:name=".receiver.UpdateInstallReceiver"
