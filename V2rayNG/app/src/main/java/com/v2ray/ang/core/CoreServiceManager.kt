@@ -1247,6 +1247,19 @@ object CoreServiceManager {
         }
     }
 
+    private fun refreshRunningProfileAfterSubUpdate(service: Service, updatedSubId: String) {
+        if (!coreRunning()) return
+        MmkvManager.syncFromOtherProcesses()
+        if (updatedSubId.isNotEmpty() && currentConfig?.subscriptionId != updatedSubId) return
+        val newGuid = MmkvManager.getSelectServer() ?: return
+        val newProfile = MmkvManager.decodeServerConfig(newGuid) ?: return
+        if (updatedSubId.isNotEmpty() && newProfile.subscriptionId != updatedSubId) return
+        currentGuid = newGuid
+        currentConfig = newProfile
+        NotificationManager.updateServerTitle(newProfile)
+        publishWidgetSession(service, newGuid, newProfile.remarks)
+    }
+
     /**
      * Broadcast receiver for handling messages sent to the service.
      * Handles registration, service control, and screen events.
@@ -1290,6 +1303,13 @@ object CoreServiceManager {
 
                 AppConfig.MSG_MEASURE_DELAY -> {
                     measureV2rayDelay()
+                }
+
+                AppConfig.MSG_SUBSCRIPTION_UPDATED -> {
+                    refreshRunningProfileAfterSubUpdate(
+                        serviceControl.getService(),
+                        intent.getStringExtra("content").orEmpty(),
+                    )
                 }
             }
 

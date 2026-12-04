@@ -118,7 +118,10 @@ class SubscriptionsFragment : BaseFragment<FragmentSubscriptionsBinding>() {
 
     private fun refreshSubscription(subId: String) {
         val subItem = MmkvManager.decodeSubscription(subId) ?: return
-        if (!mainViewModel.beginSubscriptionRefresh(subId)) return
+        if (!mainViewModel.beginSubscriptionRefresh(subId)) {
+            ownerActivity.toast(R.string.toast_sub_refresh_in_progress)
+            return
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
@@ -132,6 +135,9 @@ class SubscriptionsFragment : BaseFragment<FragmentSubscriptionsBinding>() {
                     ViewCompat.performHapticFeedback(binding.root, HapticFeedbackConstantsCompat.CONFIRM)
                     ownerActivity.toastSuccess(getString(R.string.title_update_config_count, result.configCount))
                     if (subId == mainViewModel.subscriptionId) mainViewModel.reloadServerList()
+                }
+                result.alreadyInProgress -> {
+                    ownerActivity.toast(R.string.toast_sub_refresh_in_progress)
                 }
                 result.failureCount > 0 -> {
                     ViewCompat.performHapticFeedback(binding.root, HapticFeedbackConstantsCompat.REJECT)
