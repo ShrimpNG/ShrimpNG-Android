@@ -156,6 +156,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
 
     override fun onResume() {
         super.onResume()
+        mainViewModel.refreshNetworkKind()
         ensureActiveSubscription()
         refreshServerList()
         WidgetProvider.refresh(ownerActivity)

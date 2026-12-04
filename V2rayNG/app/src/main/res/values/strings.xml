@@ -1004,4 +1004,6 @@
     <string name="routing_simple_v2_status_saved">Settings saved.</string>
     <string name="routing_simple_v2_status_saved_disconnected">Settings saved. Not connected.</string>
     <string name="routing_simple_v2_trusted_override">This Wi-Fi is trusted. The network exception sends site traffic outside the proxy, regardless of the list.</string>
+    <string name="title_pref_auto_switch_network_server">Auto-switch network-tagged servers</string>
+    <string name="summary_pref_auto_switch_network_server">Automatically switch to a compatible server when switching between Wi-Fi and mobile data for servers tagged only Wi-Fi / only Mobile.</string>
 </resources>
