@@ -167,6 +167,11 @@ func (dl *DefaultListener) Listen(ctx context.Context, addr net.Addr, sockopt *S
 	}
 
 	l, err = callback(lc.Listen(ctx, network, address))
+	if err != nil && lc.MultipathTCP() && isMptcpFallbackError(err) {
+		errors.LogInfoInner(ctx, err, "MPTCP listener rejected, falling back to plain TCP")
+		lc.SetMultipathTCP(false)
+		l, err = callback(lc.Listen(ctx, network, address))
+	}
 	if err == nil && sockopt != nil && sockopt.AcceptProxyProtocol {
 		policyFunc := func(upstream net.Addr) (proxyproto.Policy, error) { return proxyproto.REQUIRE, nil }
 		l = &proxyproto.Listener{Listener: l, Policy: policyFunc}

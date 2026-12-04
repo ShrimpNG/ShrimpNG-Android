@@ -184,6 +184,19 @@ object NotificationManager {
         }
     }
 
+    fun updateServerTitle(currentConfig: ProfileItem?) {
+        val builder = mBuilder ?: return
+        val service = getService() ?: return
+        val iconVariant = AppIconManager.current()
+        builder.setSmallIcon(iconVariant.statIconRes)
+            .setColor(iconVariant.notificationColor)
+            .setContentTitle(
+                if (iconVariant.isDisguise) service.getString(iconVariant.labelRes)
+                else currentConfig?.remarks
+            )
+        getNotificationManager()?.notify(NOTIFICATION_ID, builder.build())
+    }
+
     /**
      * Gets the notification manager.
      * @return The notification manager.

@@ -622,94 +622,98 @@ object AngConfigManager {
                 return SubscriptionUpdateResult(skipCount = 1)
             }
 
-            val url = HttpUtil.toIdnUrl(it.subscription.url)
-            if (!Utils.isValidUrl(url)) {
-                return SubscriptionUpdateResult(failureCount = 1)
-            }
-            if (!it.subscription.allowInsecureUrl) {
-                if (!Utils.isValidSubUrl(url)) {
-                    return SubscriptionUpdateResult(failureCount = 1)
+            val lockDir = runCatching { AngApplication.application.filesDir }.getOrNull()
+            return SubscriptionRefreshGuard.tryWithLock(it.guid, lockDir) {
+                val url = HttpUtil.toIdnUrl(it.subscription.url)
+                if (!Utils.isValidUrl(url)) {
+                    return@tryWithLock SubscriptionUpdateResult(failureCount = 1)
                 }
-            }
-            LogUtil.i(AppConfig.TAG, url)
-            val userAgent = it.subscription.userAgent
-            val proxyUsername = SettingsManager.getSocksUsername()
-            val proxyPassword = SettingsManager.getSocksPassword()
+                if (!it.subscription.allowInsecureUrl) {
+                    if (!Utils.isValidSubUrl(url)) {
+                        return@tryWithLock SubscriptionUpdateResult(failureCount = 1)
+                    }
+                }
+                LogUtil.i(AppConfig.TAG, url)
+                val userAgent = it.subscription.userAgent
+                val proxyUsername = SettingsManager.getSocksUsername()
+                val proxyPassword = SettingsManager.getSocksPassword()
 
-            var configText = ""
-            var responseHeaders = emptyMap<String, String>()
-            var route = "proxy"
-            try {
-                val httpPort = SettingsManager.getHttpPort()
-                val fetchResult = HttpUtil.fetchSubscriptionPreferringJson(
-                    UrlContentRequest(
-                        url = url,
-                        userAgent = userAgent,
-                        timeout = 15000,
-                        httpPort = httpPort,
-                        proxyUsername = proxyUsername,
-                        proxyPassword = proxyPassword
-                    )
-                )
-                configText = fetchResult.body
-                responseHeaders = fetchResult.headers
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.ANG_PACKAGE, "Update subscription: proxy not ready or other error", e)
-            }
-            if (configText.isEmpty()) {
-                route = "direct"
+                var configText = ""
+                var responseHeaders = emptyMap<String, String>()
+                var route = "proxy"
                 try {
+                    val httpPort = SettingsManager.getHttpPort()
                     val fetchResult = HttpUtil.fetchSubscriptionPreferringJson(
                         UrlContentRequest(
                             url = url,
-                            userAgent = userAgent
+                            userAgent = userAgent,
+                            timeout = 15000,
+                            httpPort = httpPort,
+                            proxyUsername = proxyUsername,
+                            proxyPassword = proxyPassword
                         )
                     )
                     configText = fetchResult.body
                     responseHeaders = fetchResult.headers
                 } catch (e: Exception) {
-                    LogUtil.e(AppConfig.TAG, "Update subscription: Failed to get URL content with user agent", e)
+                    LogUtil.e(AppConfig.ANG_PACKAGE, "Update subscription: proxy not ready or other error", e)
                 }
-            }
-            if (configText.isEmpty()) {
-                return SubscriptionUpdateResult(failureCount = 1)
-            }
+                if (configText.isEmpty()) {
+                    route = "direct"
+                    try {
+                        val fetchResult = HttpUtil.fetchSubscriptionPreferringJson(
+                            UrlContentRequest(
+                                url = url,
+                                userAgent = userAgent
+                            )
+                        )
+                        configText = fetchResult.body
+                        responseHeaders = fetchResult.headers
+                    } catch (e: Exception) {
+                        LogUtil.e(AppConfig.TAG, "Update subscription: Failed to get URL content with user agent", e)
+                    }
+                }
+                if (configText.isEmpty()) {
+                    return@tryWithLock SubscriptionUpdateResult(failureCount = 1)
+                }
 
-            // Enough to tell, from a log alone, whether two refreshes of the same subscription
-            // were handed the same thing: the body can differ by route (a provider may answer
-            // a request arriving from its own server's address differently) and by format.
-            LogUtil.i(
-                AppConfig.TAG,
-                "Subscription fetched: ${it.subscription.remarks}, via $route, ${configText.length} chars, ${describeBody(configText)}"
-            )
-
-            applyRemoteSubscriptionTitle(it, configText, responseHeaders)
-            applyRemoteSubscriptionMetadata(it, responseHeaders, reschedule)
-
-            val count = parseConfigViaSub(configText, it.guid, false)
-            if (count > 0) {
-                it.subscription.lastUpdated = System.currentTimeMillis()
-                MmkvManager.encodeSubscription(it.guid, it.subscription)
-                val selected = MmkvManager.getSelectServer()?.let { guid -> MmkvManager.decodeServerConfig(guid) }
+                // Enough to tell, from a log alone, whether two refreshes of the same subscription
+                // were handed the same thing: the body can differ by route (a provider may answer
+                // a request arriving from its own server's address differently) and by format.
                 LogUtil.i(
                     AppConfig.TAG,
-                    "Subscription updated: ${it.subscription.remarks}, $count configs, " +
-                        "selected now '${selected?.remarks}' (${selected?.configType}, server '${selected?.server}')"
+                    "Subscription fetched: ${it.subscription.remarks}, via $route, ${configText.length} chars, ${describeBody(configText)}"
                 )
-                // Every profile now has a new GUID. A UI process that is showing the old ones
-                // has to be told, or it keeps drawing a list in which nothing is selected — the
-                // selection moved to a GUID it has never seen — and a tap on any row selects a
-                // GUID that no longer exists.
-                MessageUtil.sendMsg2UI(AngApplication.application, AppConfig.MSG_SUBSCRIPTION_UPDATED, it.guid)
-                WidgetProvider.refresh(AngApplication.application)
-                return SubscriptionUpdateResult(
-                    configCount = count,
-                    successCount = 1
-                )
-            } else {
-                // Got response but no valid configs parsed
-                return SubscriptionUpdateResult(failureCount = 1)
-            }
+
+                applyRemoteSubscriptionTitle(it, configText, responseHeaders)
+                applyRemoteSubscriptionMetadata(it, responseHeaders, reschedule)
+
+                val count = parseConfigViaSub(configText, it.guid, false)
+                if (count > 0) {
+                    it.subscription.lastUpdated = System.currentTimeMillis()
+                    MmkvManager.encodeSubscription(it.guid, it.subscription)
+                    val selected = MmkvManager.getSelectServer()?.let { guid -> MmkvManager.decodeServerConfig(guid) }
+                    LogUtil.i(
+                        AppConfig.TAG,
+                        "Subscription updated: ${it.subscription.remarks}, $count configs, " +
+                            "selected now '${selected?.remarks}' (${selected?.configType}, server '${selected?.server}')"
+                    )
+                    // Every profile now has a new GUID. A UI process that is showing the old ones
+                    // has to be told, or it keeps drawing a list in which nothing is selected — the
+                    // selection moved to a GUID it has never seen — and a tap on any row selects a
+                    // GUID that no longer exists.
+                    MessageUtil.sendMsg2UI(AngApplication.application, AppConfig.MSG_SUBSCRIPTION_UPDATED, it.guid)
+                    MessageUtil.sendMsg2Service(AngApplication.application, AppConfig.MSG_SUBSCRIPTION_UPDATED, it.guid)
+                    WidgetProvider.refresh(AngApplication.application)
+                    return@tryWithLock SubscriptionUpdateResult(
+                        configCount = count,
+                        successCount = 1
+                    )
+                } else {
+                    // Got response but no valid configs parsed
+                    return@tryWithLock SubscriptionUpdateResult(failureCount = 1)
+                }
+            } ?: SubscriptionUpdateResult(alreadyInProgress = true)
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to update config via subscription", e)
             return SubscriptionUpdateResult(failureCount = 1)

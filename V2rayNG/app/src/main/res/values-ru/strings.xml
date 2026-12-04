@@ -1000,4 +1000,5 @@
     <string name="routing_simple_v2_status_saved">Настройки сохранены.</string>
     <string name="routing_simple_v2_status_saved_disconnected">Настройки сохранены. Подключение выключено.</string>
     <string name="routing_simple_v2_trusted_override">Текущий Wi-Fi доверенный. Исключение для этой сети направляет сайты мимо прокси независимо от списка.</string>
+    <string name="toast_sub_refresh_in_progress">Обновление подписки уже выполняется</string>
 </resources>
