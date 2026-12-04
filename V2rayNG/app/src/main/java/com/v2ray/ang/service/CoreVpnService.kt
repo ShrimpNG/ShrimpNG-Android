@@ -98,11 +98,13 @@ class CoreVpnService : VpnService(), ServiceControl {
     // The last network the VPN ran over, kept across onLost so that the one arriving after it
     // can be recognised as a replacement rather than the first ever.
     private var lastUnderlyingNetwork: Network? = null
+    private var lastCapabilityKey: UnderlyingCapabilityKey? = null
 
     @delegate:RequiresApi(Build.VERSION_CODES.P)
     private val defaultNetworkCallback by lazy {
         object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                lastCapabilityKey = null
                 setUnderlyingNetworks(arrayOf(network))
                 checkTrustedWifiTransition()
                 checkFirewallNetworkTransition()
@@ -110,6 +112,9 @@ class CoreVpnService : VpnService(), ServiceControl {
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val key = capabilityKey(network, networkCapabilities)
+                if (key == lastCapabilityKey) return
+                lastCapabilityKey = key
                 // it's a good idea to refresh capabilities
                 setUnderlyingNetworks(arrayOf(network))
                 checkTrustedWifiTransition()
@@ -117,6 +122,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             }
 
             override fun onLost(network: Network) {
+                lastCapabilityKey = null
                 setUnderlyingNetworks(null)
                 checkTrustedWifiTransition()
                 checkFirewallNetworkTransition()
@@ -430,6 +436,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         // capabilities report doesn't look like a change from "unknown" and trigger a spurious restart.
         lastKnownSsid = WifiSsidUtil.currentSsid(applicationContext)
         lastUnderlyingNetwork = null
+        lastCapabilityKey = null
         registerNetworkCallback()
 
         // Create a new interface using the builder and save the parameters
@@ -663,6 +670,7 @@ class CoreVpnService : VpnService(), ServiceControl {
 //        saveVpnNetworkInfo(configName, info)
         synchronized(lock) {
             isRunning = false
+            lastCapabilityKey = null
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && networkCallbackRegistered) {
                 try {
                     connectivity.unregisterNetworkCallback(defaultNetworkCallback)
@@ -729,3 +737,29 @@ internal fun prepareVpnCoreReload(
     val fd = interfaceFd() ?: return -1
     return if (usesHev()) 0 else fd
 }
+
+internal data class UnderlyingCapabilityKey(
+    val networkHandle: Long,
+    val notMetered: Boolean,
+    val tempNotMetered: Boolean,
+    val validated: Boolean,
+    val notRoaming: Boolean,
+    val wifi: Boolean,
+    val cellular: Boolean,
+    val ethernet: Boolean,
+    val bluetooth: Boolean,
+)
+
+internal fun capabilityKey(network: Network, caps: NetworkCapabilities): UnderlyingCapabilityKey =
+    UnderlyingCapabilityKey(
+        networkHandle = network.networkHandle,
+        notMetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+        tempNotMetered = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED),
+        validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+        notRoaming = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING),
+        wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+        cellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+        ethernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+        bluetooth = caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH),
+    )
