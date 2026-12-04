@@ -68,21 +68,24 @@ class LogsActivity : BaseActivity() {
 
     private fun loadSessions() {
         lifecycleScope.launch {
-            val sessions = withContext(Dispatchers.IO) { SessionLogStore.list(applicationContext) }
-            renderSessions(sessions)
+            val (sessions, alivePids) = withContext(Dispatchers.IO) {
+                SessionLogStore.list(applicationContext) to SessionLogStore.aliveDaemonPids(applicationContext)
+            }
+            renderSessions(sessions, alivePids)
         }
     }
 
-    private fun renderSessions(sessions: List<SessionLogStore.Session>) {
+    private fun renderSessions(sessions: List<SessionLogStore.Session>, alivePids: Set<Int>) {
         val container = binding.containerSessions
         container.removeAllViews()
         val now = System.currentTimeMillis()
+        val activeIds = SessionLogStore.activeSessionIds(sessions, now, alivePids)
 
         binding.cardStats.visibility = if (sessions.isEmpty()) View.GONE else View.VISIBLE
         binding.tvStatSessions.text = sessions.size.toString()
-        val finished = sessions.filterNot { it.isActive(now) }
+        val finished = sessions.filterNot { it.id in activeIds }
         binding.tvStatAverage.text = if (finished.isEmpty()) "—"
-        else formatDuration(this, finished.sumOf { it.durationMs(now) } / finished.size)
+        else formatDuration(this, finished.sumOf { it.durationMs(now, alivePids) } / finished.size)
 
         binding.tvSessionsEmpty.visibility = if (sessions.isEmpty()) View.VISIBLE else View.GONE
         binding.tvSessionsEmpty.setText(
@@ -92,13 +95,13 @@ class LogsActivity : BaseActivity() {
         sessions.forEach { session ->
             val item = ItemSessionLogBinding.inflate(layoutInflater, container, false)
             item.tvStarted.text = dateFormat.format(Date(session.startedAt))
-            if (session.isActive(now)) {
+            if (session.id in activeIds) {
                 item.tvDuration.setText(R.string.logs_session_active)
                 item.tvDuration.setTextColor(
                     MaterialColors.getColor(item.root, androidx.appcompat.R.attr.colorPrimary)
                 )
             } else {
-                item.tvDuration.text = formatDuration(this, session.durationMs(now))
+                item.tvDuration.text = formatDuration(this, session.durationMs(now, alivePids))
             }
             item.tvRemarks.text = session.remarks.ifBlank { getString(R.string.logs_session_unnamed) }
             // Fetch the current name: a subscription renamed since still reads right; one deleted
