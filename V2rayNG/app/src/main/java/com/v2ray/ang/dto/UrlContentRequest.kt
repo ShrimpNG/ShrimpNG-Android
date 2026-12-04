@@ -9,4 +9,5 @@ data class UrlContentRequest(
     val userAgent: String? = null,
     val ifNoneMatch: String? = null,
     val ifModifiedSince: String? = null,
+    val sendHwid: Boolean = true,
 )

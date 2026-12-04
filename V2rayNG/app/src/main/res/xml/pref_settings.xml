@@ -92,6 +92,12 @@
             android:summary="@string/summary_pref_send_hwid"
             android:title="@string/title_pref_send_hwid" />
         <CheckBoxPreference
+            android:defaultValue="false"
+            android:dependency="pref_send_hwid_enabled"
+            android:key="pref_hwid_domain_scoped"
+            android:summary="@string/summary_pref_hwid_domain_scoped"
+            android:title="@string/title_pref_hwid_domain_scoped" />
+        <CheckBoxPreference
             android:defaultValue="true"
             android:key="pref_expiry_reminders"
             android:summary="@string/summary_pref_expiry_reminders"

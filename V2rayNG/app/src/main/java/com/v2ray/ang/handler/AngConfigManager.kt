@@ -661,6 +661,7 @@ object AngConfigManager {
                             proxyPassword = proxyPassword,
                             ifNoneMatch = ifNoneMatch,
                             ifModifiedSince = ifModifiedSince,
+                            sendHwid = it.subscription.sendHwid,
                         )
                     )
                     configText = fetchResult.body
@@ -679,6 +680,7 @@ object AngConfigManager {
                                 userAgent = userAgent,
                                 ifNoneMatch = ifNoneMatch,
                                 ifModifiedSince = ifModifiedSince,
+                            sendHwid = it.subscription.sendHwid,
                             )
                         )
                         configText = fetchResult.body

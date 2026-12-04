@@ -271,7 +271,9 @@ object HttpUtil {
             request.ifNoneMatch?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-None-Match", it) }
             request.ifModifiedSince?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-Modified-Since", it) }
 
-            DeviceHwid.applyToRequest(AngApplication.application, requestBuilder)
+            if (request.sendHwid) {
+                DeviceHwid.applyToRequest(AngApplication.application, requestBuilder, currentUrl)
+            }
 
             applyEmbeddedBasicAuthHeader(currentUrl, requestBuilder)
 

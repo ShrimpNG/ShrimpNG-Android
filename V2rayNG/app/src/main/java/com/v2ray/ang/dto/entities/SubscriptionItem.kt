@@ -25,5 +25,6 @@ data class SubscriptionItem(
     var etag: String? = null,
     var lastModified: String? = null,
     var lastFetchedUrl: String? = null,
+    var sendHwid: Boolean = true,
 )
 

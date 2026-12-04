@@ -1007,4 +1007,7 @@
     <string name="title_pref_auto_switch_network_server">Автопереключение серверов по типу сети</string>
     <string name="summary_pref_auto_switch_network_server">Автоматически переключаться на совместимый сервер при смене Wi-Fi и мобильной сети для узлов с метками only Wi-Fi / only Mobile.</string>
     <string name="toast_sub_refresh_in_progress">Обновление подписки уже выполняется</string>
+    <string name="title_pref_hwid_domain_scoped">Отдельный HWID для каждого домена</string>
+    <string name="summary_pref_hwid_domain_scoped">Вычислять отдельный хешированный HWID для каждого сервера подписки вместо одного общего идентификатора.</string>
+    <string name="sub_setting_send_hwid">Отправлять ID устройства (HWID)</string>
 </resources>
