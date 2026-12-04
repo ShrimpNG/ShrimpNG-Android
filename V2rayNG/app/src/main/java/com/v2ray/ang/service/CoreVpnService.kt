@@ -174,6 +174,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         override fun onReceive(context: Context, intent: Intent) {
             if (!isRunning || intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
             val name = intent.data?.schemeSpecificPart ?: return
+            PackageUidResolver.invalidatePackage(name)
             if (!RoutingDefaults.perAppEnabled() || !RoutingDefaults.bypassApps() ||
                 name !in RoutingDefaults.selectedPackages(context) || name in FirewallManager.packagesRequiringTunnel()
             ) return
@@ -331,7 +332,7 @@ class CoreVpnService : VpnService(), ServiceControl {
                 uid = uid,
                 domain = host,
             )
-            if (uid < 0) null else packageManager.getPackagesForUid(uid)?.firstOrNull()
+            PackageUidResolver.uidToFirstPackage(applicationContext, uid)
         } catch (_: Exception) {
             null
         }
