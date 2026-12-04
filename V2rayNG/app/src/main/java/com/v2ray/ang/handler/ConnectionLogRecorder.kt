@@ -1,6 +1,7 @@
 package com.v2ray.ang.handler
 
 import android.content.Context
+import android.os.PowerManager
 import android.util.LruCache
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.data.firewall.ConnLogCollapse
@@ -36,7 +37,8 @@ object ConnectionLogRecorder {
 
     private const val CHANNEL_CAPACITY = 4096
     private const val BATCH_MAX = 200
-    private const val BATCH_WINDOW_MS = 500L
+    internal const val BATCH_WINDOW_MS = 500L
+    internal const val BATCH_WINDOW_QUIET_MS = 8_000L
     private const val RECENT_TTL_MS = 10_000L
     private const val RECENT_CACHE_SIZE = 2048
     private const val CLEANUP_EVERY_FLUSHES = 20
@@ -58,6 +60,13 @@ object ConnectionLogRecorder {
     @Volatile
     private var recording = false
 
+    @Volatile
+    private var quiet = false
+
+    fun setQuiet(enabled: Boolean) {
+        quiet = enabled
+    }
+
     // Key → last written row. Only touched from the consumer coroutine.
     private val recent = LruCache<String, RecentRow>(RECENT_CACHE_SIZE)
 
@@ -69,6 +78,7 @@ object ConnectionLogRecorder {
         // Flip before the IO hop so early FindProcess callbacks aren't dropped.
         recording = true
         val app = context.applicationContext
+        quiet = !(app.getSystemService(PowerManager::class.java)?.isInteractive ?: true)
         // Fire-and-forget: startCoreLoop is on the main thread and must not block on the mutex.
         CoroutineScope(Dispatchers.IO).launch {
             startStopMutex.withLock {
@@ -89,6 +99,7 @@ object ConnectionLogRecorder {
 
     fun stop() {
         recording = false
+        quiet = false
         CoroutineScope(Dispatchers.IO).launch {
             startStopMutex.withLock {
                 consumerJob?.cancel()
@@ -146,14 +157,21 @@ object ConnectionLogRecorder {
             val first = channel.receiveCatching().getOrNull() ?: return
             buffer.clear()
             buffer.add(first)
-            val deadline = System.nanoTime() + BATCH_WINDOW_MS * 1_000_000L
+            val batchStartNs = System.nanoTime()
             while (buffer.size < BATCH_MAX) {
-                val remainingMs = ((deadline - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
+                val windowMs = connectionLogBatchWindowMs(quiet)
+                val elapsedMs = (System.nanoTime() - batchStartNs) / 1_000_000L
+                val remainingMs = (windowMs - elapsedMs).coerceAtLeast(0L)
                 if (remainingMs == 0L) break
-                val next = withTimeoutOrNull(remainingMs) {
+                val stepTimeoutMs = if (quiet) remainingMs.coerceAtMost(1_000L) else remainingMs
+                val next = withTimeoutOrNull(stepTimeoutMs) {
                     channel.receiveCatching().getOrNull()
-                } ?: break
-                buffer.add(next)
+                }
+                if (next != null) {
+                    buffer.add(next)
+                } else if (!quiet) {
+                    break
+                }
             }
             if (!currentCoroutineContext().isActive) return
             try {
@@ -278,3 +296,6 @@ object ConnectionLogRecorder {
         }
     }
 }
+
+internal fun connectionLogBatchWindowMs(isQuiet: Boolean): Long =
+    if (isQuiet) ConnectionLogRecorder.BATCH_WINDOW_QUIET_MS else ConnectionLogRecorder.BATCH_WINDOW_MS
