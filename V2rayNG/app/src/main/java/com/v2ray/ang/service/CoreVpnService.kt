@@ -559,9 +559,12 @@ class CoreVpnService : VpnService(), ServiceControl {
      * @param builder The VPN Builder to configure
      */
     private fun configurePlatformFeatures(builder: Builder) {
+        runCatching {
+            initialUnderlyingNetworks(connectivity.activeNetwork)?.let { builder.setUnderlyingNetworks(it) }
+        }
         // Android Q (API 29) and above: Configure metering and HTTP proxy
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setMetered(false)
+            builder.setMetered(resolveVpnMetered(MmkvManager.decodeSettingsBool(AppConfig.PREF_VPN_METERED, false)))
             // ryNet keeps no local HTTP port to point the system proxy at.
             if (MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY) && !usesRynet()) {
                 builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOOPBACK, SettingsManager.getHttpPort()))
@@ -764,3 +767,7 @@ internal fun capabilityKey(network: Network, caps: NetworkCapabilities): Underly
         ethernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
         bluetooth = caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH),
     )
+internal fun initialUnderlyingNetworks(activeNetwork: Network?): Array<Network>? =
+    activeNetwork?.let { arrayOf(it) }
+
+internal fun resolveVpnMetered(forceMetered: Boolean): Boolean = forceMetered

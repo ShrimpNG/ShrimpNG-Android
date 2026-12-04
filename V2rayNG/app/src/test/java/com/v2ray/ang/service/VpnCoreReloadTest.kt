@@ -1,9 +1,15 @@
 package com.v2ray.ang.service
 
+import android.net.Network
 import com.v2ray.ang.contracts.ServiceControl
 import java.io.IOException
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.mockito.Mockito.mock
 
 import org.junit.Test
 
@@ -62,5 +68,13 @@ class VpnCoreReloadTest {
         assertNotEquals(base, base.copy(networkHandle = 43L))
         assertNotEquals(base, base.copy(notMetered = false))
         assertNotEquals(base, base.copy(wifi = false, cellular = true))
+    }
+
+    @Test fun `initial underlying networks and metered resolution match settings`() {
+        assertNull(initialUnderlyingNetworks(null))
+        val network = mock(Network::class.java)
+        assertArrayEquals(arrayOf(network), initialUnderlyingNetworks(network))
+        assertFalse(resolveVpnMetered(false))
+        assertTrue(resolveVpnMetered(true))
     }
 }
