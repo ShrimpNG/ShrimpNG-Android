@@ -635,9 +635,17 @@ object AngConfigManager {
             val userAgent = it.subscription.userAgent
             val proxyUsername = SettingsManager.getSocksUsername()
             val proxyPassword = SettingsManager.getSocksPassword()
+            val existingCount = MmkvManager.decodeServerList(it.guid).size
+            val useConditional = existingCount > 0 &&
+                it.subscription.lastFetchedUrl == url &&
+                (!it.subscription.etag.isNullOrBlank() || !it.subscription.lastModified.isNullOrBlank())
+            val ifNoneMatch = if (useConditional) it.subscription.etag else null
+            val ifModifiedSince = if (useConditional) it.subscription.lastModified else null
 
             var configText = ""
             var responseHeaders = emptyMap<String, String>()
+            var notModified = false
+            var fetchedUrl: String? = null
             var route = "proxy"
             try {
                 val httpPort = SettingsManager.getHttpPort()
@@ -648,28 +656,47 @@ object AngConfigManager {
                         timeout = 15000,
                         httpPort = httpPort,
                         proxyUsername = proxyUsername,
-                        proxyPassword = proxyPassword
+                        proxyPassword = proxyPassword,
+                        ifNoneMatch = ifNoneMatch,
+                        ifModifiedSince = ifModifiedSince,
                     )
                 )
                 configText = fetchResult.body
                 responseHeaders = fetchResult.headers
+                notModified = fetchResult.notModified
+                fetchedUrl = fetchResult.finalUrl
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.ANG_PACKAGE, "Update subscription: proxy not ready or other error", e)
             }
-            if (configText.isEmpty()) {
+            if (!notModified && configText.isEmpty()) {
                 route = "direct"
                 try {
                     val fetchResult = HttpUtil.fetchSubscriptionPreferringJson(
                         UrlContentRequest(
                             url = url,
-                            userAgent = userAgent
+                            userAgent = userAgent,
+                            ifNoneMatch = ifNoneMatch,
+                            ifModifiedSince = ifModifiedSince,
                         )
                     )
                     configText = fetchResult.body
                     responseHeaders = fetchResult.headers
+                    notModified = fetchResult.notModified
+                    fetchedUrl = fetchResult.finalUrl
                 } catch (e: Exception) {
                     LogUtil.e(AppConfig.TAG, "Update subscription: Failed to get URL content with user agent", e)
                 }
+            }
+            if (notModified) {
+                LogUtil.i(AppConfig.TAG, "Subscription unchanged (304): ${it.subscription.remarks}, via $route")
+                it.subscription.lastUpdated = System.currentTimeMillis()
+                responseHeaders["etag"]?.let { etag -> it.subscription.etag = etag }
+                responseHeaders["last-modified"]?.let { lm -> it.subscription.lastModified = lm }
+                MmkvManager.encodeSubscription(it.guid, it.subscription)
+                return SubscriptionUpdateResult(
+                    configCount = existingCount,
+                    successCount = 1,
+                )
             }
             if (configText.isEmpty()) {
                 return SubscriptionUpdateResult(failureCount = 1)
@@ -689,6 +716,9 @@ object AngConfigManager {
             val count = parseConfigViaSub(configText, it.guid, false)
             if (count > 0) {
                 it.subscription.lastUpdated = System.currentTimeMillis()
+                it.subscription.etag = responseHeaders["etag"]
+                it.subscription.lastModified = responseHeaders["last-modified"]
+                it.subscription.lastFetchedUrl = fetchedUrl ?: url
                 MmkvManager.encodeSubscription(it.guid, it.subscription)
                 val selected = MmkvManager.getSelectServer()?.let { guid -> MmkvManager.decodeServerConfig(guid) }
                 LogUtil.i(

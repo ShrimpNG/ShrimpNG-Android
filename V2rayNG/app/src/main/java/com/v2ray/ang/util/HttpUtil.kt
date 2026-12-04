@@ -216,14 +216,26 @@ object HttpUtil {
      * same headers against Remnawave-style `/json` paths so balancers/templates survive without
      * impersonating another client.
      */
+    enum class DownloadStatus {
+        DOWNLOADED,
+        NOT_MODIFIED,
+        FAILED,
+    }
+
+    data class FileDownloadResult(
+        val status: DownloadStatus,
+        val etag: String? = null,
+        val lastModified: String? = null,
+    )
+
     @Throws(IOException::class)
     fun fetchSubscriptionPreferringJson(request: UrlContentRequest): UrlFetchResult {
         val primary = fetchUrlWithUserAgent(request)
-        if (primary.body.isBlank() || looksLikeXrayJsonSubscription(primary.body)) return primary
+        if (primary.notModified || primary.body.isBlank() || looksLikeXrayJsonSubscription(primary.body)) return primary
         for (jsonUrl in subscriptionJsonPathCandidates(request.url)) {
             try {
                 val probed = fetchUrlWithUserAgent(request.copy(url = jsonUrl))
-                if (looksLikeXrayJsonSubscription(probed.body)) return probed
+                if (probed.notModified || looksLikeXrayJsonSubscription(probed.body)) return probed
             } catch (_: Exception) {
                 // Path disabled / not Remnawave / 404 — keep trying or fall back.
             }
@@ -256,6 +268,8 @@ object HttpUtil {
                 .get()
                 .header("User-agent", finalUserAgent)
                 .header("Connection", "close")
+            request.ifNoneMatch?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-None-Match", it) }
+            request.ifModifiedSince?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-Modified-Since", it) }
 
             DeviceHwid.applyToRequest(AngApplication.application, requestBuilder)
 
@@ -280,10 +294,20 @@ object HttpUtil {
                         continue
                     }
 
+                    response.code == 304 -> {
+                        return UrlFetchResult(
+                            body = "",
+                            headers = lastHeaders,
+                            notModified = true,
+                            finalUrl = currentUrl,
+                        )
+                    }
+
                     response.isSuccessful -> {
                         return UrlFetchResult(
                             body = response.body?.string() ?: "",
                             headers = lastHeaders,
+                            finalUrl = currentUrl,
                         )
                     }
 
@@ -371,8 +395,57 @@ object HttpUtil {
     fun downloadToFile(
         request: UrlContentRequest,
         targetFile: File
-    ): Boolean {
-        val url = request.url ?: return false
+    ): Boolean = downloadToFileConditional(request, targetFile).status == DownloadStatus.DOWNLOADED
+
+    fun downloadToFileConditional(
+        request: UrlContentRequest,
+        targetFile: File
+    ): FileDownloadResult {
+        val url = request.url ?: return FileDownloadResult(DownloadStatus.FAILED)
+        val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = true)
+        val requestBuilder = Request.Builder()
+            .url(url)
+            .get()
+            .header("Connection", "close")
+        request.ifNoneMatch?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-None-Match", it) }
+        request.ifModifiedSince?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-Modified-Since", it) }
+        if (request.httpPort != 0 && !request.proxyUsername.isNullOrBlank() && !request.proxyPassword.isNullOrBlank()) {
+            requestBuilder.header("Proxy-Authorization", Credentials.basic(request.proxyUsername, request.proxyPassword))
+        }
+
+        return try {
+            client.newCall(requestBuilder.build()).execute().use { response ->
+                if (response.code == 304) {
+                    return FileDownloadResult(
+                        status = DownloadStatus.NOT_MODIFIED,
+                        etag = response.header("ETag") ?: request.ifNoneMatch,
+                        lastModified = response.header("Last-Modified") ?: request.ifModifiedSince,
+                    )
+                }
+                if (!response.isSuccessful) {
+                    LogUtil.w(AppConfig.TAG, "Failed to download file, code=${response.code}, url=$url")
+                    return FileDownloadResult(DownloadStatus.FAILED)
+                }
+                val body = response.body ?: return FileDownloadResult(DownloadStatus.FAILED)
+                body.byteStream().use { input ->
+                    targetFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                FileDownloadResult(
+                    status = DownloadStatus.DOWNLOADED,
+                    etag = response.header("ETag"),
+                    lastModified = response.header("Last-Modified"),
+                )
+            }
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "Failed to download file: $url", e)
+            FileDownloadResult(DownloadStatus.FAILED)
+        }
+    }
+
+    fun fetchTextOptional(request: UrlContentRequest, maxBytes: Int = 4096): String? {
+        val url = request.url ?: return null
         val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = true)
         val requestBuilder = Request.Builder()
             .url(url)
@@ -384,21 +457,22 @@ object HttpUtil {
 
         return try {
             client.newCall(requestBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    LogUtil.w(AppConfig.TAG, "Failed to download file, code=${response.code}, url=$url")
-                    return false
-                }
-                val body = response.body ?: return false
-                body.byteStream().use { input ->
-                    targetFile.outputStream().use { output ->
-                        input.copyTo(output)
+                if (!response.isSuccessful) return null
+                val body = response.body ?: return null
+                val bytes = body.byteStream().use { input ->
+                    val buf = ByteArray(maxBytes)
+                    var total = 0
+                    while (total < maxBytes) {
+                        val read = input.read(buf, total, maxBytes - total)
+                        if (read <= 0) break
+                        total += read
                     }
+                    String(buf, 0, total, Charsets.UTF_8)
                 }
-                true
+                bytes.trim().takeIf { it.isNotEmpty() }
             }
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to download file: $url", e)
-            false
+        } catch (_: Exception) {
+            null
         }
     }
 }
