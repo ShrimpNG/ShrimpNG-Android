@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.SystemClock
 import android.system.OsConstants
 import androidx.core.content.ContextCompat
@@ -91,6 +92,9 @@ object CoreServiceManager {
     /** A core that only just came up is not judged; its start-up is still proving itself. */
     private const val WATCHDOG_GRACE_MS = 30_000L
     private var watchdogJob: Job? = null
+
+    @Volatile
+    private var screenOffElapsedMs = 0L
 
     /** How long a start waits for the previous core's shutdown, which runs off the main thread. */
     private const val PENDING_STOP_WAIT_MS = 5_000L
@@ -491,6 +495,11 @@ object CoreServiceManager {
         }
         verifyFingerprintIfNeeded(service, guid, config)
         coreStartedAt = System.currentTimeMillis()
+        screenOffElapsedMs = if (service.getSystemService(PowerManager::class.java)?.isInteractive == false) {
+            SystemClock.elapsedRealtime()
+        } else {
+            0L
+        }
         // What an in-app update reads to know a connection is up to bring back (AppUpdateManager).
         MmkvManager.encodeSettings(AppConfig.PREF_CORE_ACTIVE, true)
         ConnectionTimer.resetStarted()
@@ -594,6 +603,7 @@ object CoreServiceManager {
 
         watchdogJob?.cancel()
         watchdogJob = null
+        screenOffElapsedMs = 0L
 
         synchronized(coreLock) {
             stopGeneration++
@@ -1296,6 +1306,7 @@ object CoreServiceManager {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Screen off")
+                    screenOffElapsedMs = SystemClock.elapsedRealtime()
                     NotificationManager.stopSpeedNotification()
                     RynetCore.setQuiet(true)
                     SessionLogRecorder.onScreenOff()
@@ -1305,9 +1316,21 @@ object CoreServiceManager {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Screen on")
                     NotificationManager.startSpeedNotification()
                     RynetCore.setQuiet(false)
-                    checkTunnelHealth("screen on")
+                    val offAt = screenOffElapsedMs
+                    screenOffElapsedMs = 0L
+                    if (shouldProbeOnScreenOn(offAt, SystemClock.elapsedRealtime())) {
+                        checkTunnelHealth("screen on")
+                    }
                 }
             }
         }
     }
 }
+
+internal const val WATCHDOG_MIN_SCREEN_OFF_MS = 3 * 60_000L
+
+internal fun shouldProbeOnScreenOn(
+    screenOffAtMs: Long,
+    nowElapsedMs: Long,
+    minOffMs: Long = WATCHDOG_MIN_SCREEN_OFF_MS,
+): Boolean = screenOffAtMs > 0L && nowElapsedMs - screenOffAtMs >= minOffMs
