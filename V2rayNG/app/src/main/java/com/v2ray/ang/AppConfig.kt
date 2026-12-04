@@ -183,6 +183,7 @@ object AppConfig {
     /** How the server list measures latency: "http" (through the server), "tcp" or "tls" (direct). */
     const val PREF_PING_METHOD = "pref_ping_method"
     const val PREF_SEND_HWID_ENABLED = "pref_send_hwid_enabled"
+    const val PREF_HWID_DOMAIN_SCOPED = "pref_hwid_domain_scoped"
     const val PREF_EXPIRY_REMINDERS = "pref_expiry_reminders"
     const val PREF_CUSTOM_HWID = "pref_custom_hwid"
     const val PREF_DEVELOPER_MODE_ENABLED = "pref_developer_mode_enabled"

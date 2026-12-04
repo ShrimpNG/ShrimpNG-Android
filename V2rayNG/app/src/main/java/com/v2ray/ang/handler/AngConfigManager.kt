@@ -648,7 +648,8 @@ object AngConfigManager {
                         timeout = 15000,
                         httpPort = httpPort,
                         proxyUsername = proxyUsername,
-                        proxyPassword = proxyPassword
+                        proxyPassword = proxyPassword,
+                        sendHwid = it.subscription.sendHwid,
                     )
                 )
                 configText = fetchResult.body
@@ -662,7 +663,8 @@ object AngConfigManager {
                     val fetchResult = HttpUtil.fetchSubscriptionPreferringJson(
                         UrlContentRequest(
                             url = url,
-                            userAgent = userAgent
+                            userAgent = userAgent,
+                            sendHwid = it.subscription.sendHwid,
                         )
                     )
                     configText = fetchResult.body

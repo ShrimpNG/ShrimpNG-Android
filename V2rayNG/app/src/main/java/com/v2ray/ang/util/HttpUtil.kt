@@ -257,7 +257,9 @@ object HttpUtil {
                 .header("User-agent", finalUserAgent)
                 .header("Connection", "close")
 
-            DeviceHwid.applyToRequest(AngApplication.application, requestBuilder)
+            if (request.sendHwid) {
+                DeviceHwid.applyToRequest(AngApplication.application, requestBuilder, currentUrl)
+            }
 
             applyEmbeddedBasicAuthHeader(currentUrl, requestBuilder)
 

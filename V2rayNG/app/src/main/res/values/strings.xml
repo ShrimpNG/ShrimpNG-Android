@@ -1004,4 +1004,7 @@
     <string name="routing_simple_v2_status_saved">Settings saved.</string>
     <string name="routing_simple_v2_status_saved_disconnected">Settings saved. Not connected.</string>
     <string name="routing_simple_v2_trusted_override">This Wi-Fi is trusted. The network exception sends site traffic outside the proxy, regardless of the list.</string>
+    <string name="title_pref_hwid_domain_scoped">Per-domain HWID</string>
+    <string name="summary_pref_hwid_domain_scoped">Derive a distinct hashed HWID for each subscription host instead of sharing one ID across providers.</string>
+    <string name="sub_setting_send_hwid">Send device ID (HWID)</string>
 </resources>
