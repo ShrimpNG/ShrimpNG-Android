@@ -49,6 +49,24 @@ class PackageUidResolverTest {
         verify(pm, times(1)).getInstalledApplications(0)
     }
 
+    @Test fun `uidToFirstPackage caches hits and misses until invalidated`() {
+        val pm = mock<PackageManager> {
+            on { getPackagesForUid(99_101) } doReturn arrayOf("org.cached")
+            on { getPackagesForUid(99_102) } doReturn null
+        }
+        val ctx = context(pm)
+        assertEquals("org.cached", PackageUidResolver.uidToFirstPackage(ctx, 99_101))
+        assertEquals("org.cached", PackageUidResolver.uidToFirstPackage(ctx, 99_101))
+        assertNull(PackageUidResolver.uidToFirstPackage(ctx, 99_102))
+        assertNull(PackageUidResolver.uidToFirstPackage(ctx, 99_102))
+        verify(pm, times(1)).getPackagesForUid(99_101)
+        verify(pm, times(1)).getPackagesForUid(99_102)
+
+        PackageUidResolver.invalidatePackage("org.cached")
+        assertEquals("org.cached", PackageUidResolver.uidToFirstPackage(ctx, 99_101))
+        verify(pm, times(2)).getPackagesForUid(99_101)
+    }
+
     private fun app(name: String, id: Int): ApplicationInfo = mock<ApplicationInfo>().apply {
         packageName = name
         uid = id

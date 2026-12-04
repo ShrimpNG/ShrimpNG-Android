@@ -1387,9 +1387,26 @@ object CoreConfigManager {
             // hosts no geosite category lists. Xray matches `process` against UIDs, and only
             // learns them on the core's own tun — through hev-socks5-tunnel every connection
             // arrives from the tunnel itself — so the rule exists only where it could match.
-            SimpleRouting.ruAppRule(form, SettingsManager.ruDirectScenarioPackages(context)) {
-                PackageUidResolver.uidsForInstalledPackages(context, it).map(Int::toString)
-            }?.let(v2rayConfig.routing.rules::add)
+            if (form != RuleProcess.Form.UNAVAILABLE) {
+                val installed = PackageUidResolver.installedUidByPackage(context)
+                val vpnMode = SettingsManager.isVpnMode() && !SettingsManager.isRootMode()
+                val perApp = vpnMode && RoutingDefaults.perAppEnabled()
+                val selectedApps = if (perApp) RoutingDefaults.selectedPackages(context) else emptySet()
+                val firewallApps = if (perApp) FirewallManager.packagesRequiringTunnel() else emptySet()
+                val ruPackages = SimpleRouting.tunneledPackages(
+                    SettingsManager.ruDirectScenarioPackages(context),
+                    installed.keys,
+                    vpnMode,
+                    perApp,
+                    RoutingDefaults.bypassApps(),
+                    selectedApps,
+                    firewallApps,
+                    AppConfig.ANG_PACKAGE,
+                )
+                SimpleRouting.ruAppRule(form, ruPackages) { pkgs ->
+                    pkgs.mapNotNull(installed::get).distinct().sorted().map(Int::toString)
+                }?.let(v2rayConfig.routing.rules::add)
+            }
         }
         // Only makes sense paired with "Only selected sites through the proxy" — the UI already
         // disables/forces this switch off outside that mode, this is just belt-and-suspenders.
