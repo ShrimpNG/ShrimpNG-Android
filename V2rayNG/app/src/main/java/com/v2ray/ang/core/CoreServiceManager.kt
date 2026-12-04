@@ -1310,10 +1310,12 @@ object CoreServiceManager {
                     NotificationManager.stopSpeedNotification()
                     RynetCore.setQuiet(true)
                     SessionLogRecorder.onScreenOff()
+                    ConnectionLogRecorder.setQuiet(true)
                 }
 
                 Intent.ACTION_SCREEN_ON -> {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Screen on")
+                    ConnectionLogRecorder.setQuiet(false)
                     NotificationManager.startSpeedNotification()
                     RynetCore.setQuiet(false)
                     val offAt = screenOffElapsedMs
