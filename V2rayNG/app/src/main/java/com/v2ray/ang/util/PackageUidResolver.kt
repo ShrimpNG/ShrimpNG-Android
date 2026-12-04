@@ -78,6 +78,26 @@ object PackageUidResolver {
         return name
     }
 
+    fun uidToFirstPackage(context: Context, uid: Int): String? {
+        if (uid <= 0) return null
+        uidPackageCache[uid]?.let { return it }
+        if (uid in uidsWithoutPackage) return null
+        val name = try {
+            context.packageManager.getPackagesForUid(uid)?.firstOrNull()
+        } catch (e: Exception) {
+            LogUtil.w(AppConfig.TAG, "PackageUidResolver: getPackagesForUid($uid) failed", e)
+            null
+        }
+        if (name != null) uidPackageCache[uid] = name else uidsWithoutPackage.add(uid)
+        return name
+    }
+
+    fun invalidatePackage(packageName: String) {
+        packageUidCache.remove(packageName)
+        uidPackageCache.entries.removeIf { it.value == packageName }
+        uidsWithoutPackage.clear()
+    }
+
     /** Prefills both caches from installed apps so the first journal flush is cheaper. */
     fun warmReverseCache(context: Context) {
         try {
