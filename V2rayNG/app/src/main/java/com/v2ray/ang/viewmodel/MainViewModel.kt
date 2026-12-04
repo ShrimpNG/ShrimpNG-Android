@@ -28,6 +28,8 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.MessageUtil
+import com.v2ray.ang.util.NetworkMeteredUtil
+import com.v2ray.ang.util.NetworkServerTag
 import com.v2ray.ang.util.Utils
 import java.util.Collections
 import java.util.regex.PatternSyntaxException
@@ -39,6 +41,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var serverList = mutableListOf<String>() // MmkvManager.decodeServerList()
     var subscriptionId: String = MmkvManager.decodeSettingsString(AppConfig.CACHE_SUBSCRIPTION_ID, "").orEmpty()
     var keywordFilter = ""
+    var currentNetworkKind: NetworkMeteredUtil.Kind = NetworkMeteredUtil.currentKind(application)
+
+    fun refreshNetworkKind() {
+        val kind = NetworkMeteredUtil.currentKind(getApplication())
+        if (kind != currentNetworkKind) {
+            currentNetworkKind = kind
+            reloadServerList()
+        }
+    }
     val serversCache = mutableListOf<ServersCache>()
     val isRunning by lazy { MutableLiveData<Boolean>() }
     val updateListAction by lazy { MutableLiveData<Int>() }
@@ -184,7 +195,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val categoryCounts = Utils.categoryMemberCounts(decoded.map { it.second })
 
+        val filterByNetwork = MmkvManager.decodeSettingsBool(AppConfig.PREF_FILTER_SERVERS_BY_NETWORK, true)
+        val selectedWhileRunning = if (isRunning.value == true) MmkvManager.getSelectServer() else null
+
         decoded.forEachIndexed { index, (guid, profile) ->
+            if (filterByNetwork &&
+                !Utils.isPlaceholderServerAddress(profile.server) &&
+                guid != selectedWhileRunning &&
+                !NetworkServerTag.isCompatible(profile.remarks, currentNetworkKind)
+            ) {
+                return@forEachIndexed
+            }
             val item = ServersCache(guid, profile, categoryCounts[index])
             if (kw.isEmpty()) {
                 serversCache.add(item)

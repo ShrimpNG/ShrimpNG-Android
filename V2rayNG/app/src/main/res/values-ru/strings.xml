@@ -1000,4 +1000,6 @@
     <string name="routing_simple_v2_status_saved">Настройки сохранены.</string>
     <string name="routing_simple_v2_status_saved_disconnected">Настройки сохранены. Подключение выключено.</string>
     <string name="routing_simple_v2_trusted_override">Текущий Wi-Fi доверенный. Исключение для этой сети направляет сайты мимо прокси независимо от списка.</string>
+    <string name="title_pref_auto_switch_network_server">Автопереключение серверов по типу сети</string>
+    <string name="summary_pref_auto_switch_network_server">Автоматически переключаться на совместимый сервер при смене Wi-Fi и мобильной сети для узлов с метками only Wi-Fi / only Mobile.</string>
 </resources>

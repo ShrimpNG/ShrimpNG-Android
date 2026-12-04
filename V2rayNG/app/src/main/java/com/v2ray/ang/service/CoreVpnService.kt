@@ -98,6 +98,8 @@ class CoreVpnService : VpnService(), ServiceControl {
     // The last network the VPN ran over, kept across onLost so that the one arriving after it
     // can be recognised as a replacement rather than the first ever.
     private var lastUnderlyingNetwork: Network? = null
+    private var lastServerNetworkKind: com.v2ray.ang.util.NetworkMeteredUtil.Kind =
+        com.v2ray.ang.util.NetworkMeteredUtil.Kind.UNKNOWN
 
     @delegate:RequiresApi(Build.VERSION_CODES.P)
     private val defaultNetworkCallback by lazy {
@@ -106,6 +108,7 @@ class CoreVpnService : VpnService(), ServiceControl {
                 setUnderlyingNetworks(arrayOf(network))
                 checkTrustedWifiTransition()
                 checkFirewallNetworkTransition()
+                checkNetworkServerTransition()
                 checkUnderlyingNetworkReplaced(network)
             }
 
@@ -114,6 +117,7 @@ class CoreVpnService : VpnService(), ServiceControl {
                 setUnderlyingNetworks(arrayOf(network))
                 checkTrustedWifiTransition()
                 checkFirewallNetworkTransition()
+                checkNetworkServerTransition()
             }
 
             override fun onLost(network: Network) {
@@ -168,6 +172,34 @@ class CoreVpnService : VpnService(), ServiceControl {
         if (isRunning) {
             CoreServiceManager.requestRestart("network kind changed", refresh = false)
         }
+    }
+
+    private fun checkNetworkServerTransition() {
+        if (!isRunning) return
+        if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_AUTO_SWITCH_NETWORK_SERVER, true)) return
+        val kind = com.v2ray.ang.util.NetworkMeteredUtil.currentKind(applicationContext)
+        if (kind == com.v2ray.ang.util.NetworkMeteredUtil.Kind.UNKNOWN || kind == lastServerNetworkKind) return
+        lastServerNetworkKind = kind
+
+        val currentGuid = MmkvManager.getSelectServer().orEmpty()
+        val current = CoreServiceManager.currentProfile()
+            ?: currentGuid.takeIf { it.isNotEmpty() }?.let { MmkvManager.decodeServerConfig(it) }
+            ?: return
+        if (com.v2ray.ang.util.NetworkServerTag.isCompatible(current.remarks, kind)) return
+
+        val candidates = MmkvManager.decodeServerList(current.subscriptionId).mapNotNull { guid ->
+            MmkvManager.decodeServerConfig(guid)?.let { guid to it }
+        }
+        val replacement = com.v2ray.ang.util.NetworkServerTag.findReplacementForNetwork(
+            currentGuid = currentGuid,
+            currentProfile = current,
+            candidates = candidates,
+            favoriteKeys = com.v2ray.ang.handler.FavoritesManager.all(),
+            kind = kind,
+        ) ?: return
+        LogUtil.i(AppConfig.TAG, "NetworkServerTag: switching to $replacement for $kind")
+        MmkvManager.setSelectServer(replacement)
+        CoreServiceManager.requestRestart("network server switch ($kind)", refresh = false)
     }
 
     private val appChanges = object : BroadcastReceiver() {
@@ -430,6 +462,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         // capabilities report doesn't look like a change from "unknown" and trigger a spurious restart.
         lastKnownSsid = WifiSsidUtil.currentSsid(applicationContext)
         lastUnderlyingNetwork = null
+        lastServerNetworkKind = com.v2ray.ang.util.NetworkMeteredUtil.currentKind(applicationContext)
         registerNetworkCallback()
 
         // Create a new interface using the builder and save the parameters
