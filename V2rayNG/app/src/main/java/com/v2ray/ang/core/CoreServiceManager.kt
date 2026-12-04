@@ -1297,10 +1297,12 @@ object CoreServiceManager {
                 Intent.ACTION_SCREEN_OFF -> {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Screen off")
                     NotificationManager.stopSpeedNotification()
+                    ConnectionLogRecorder.setQuiet(true)
                 }
 
                 Intent.ACTION_SCREEN_ON -> {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Screen on")
+                    ConnectionLogRecorder.setQuiet(false)
                     NotificationManager.startSpeedNotification()
                     checkTunnelHealth("screen on")
                 }

@@ -230,7 +230,7 @@ impl Pool {
                     busy,
                     Some(activity),
                     bdp,
-                    false,
+                    true,
                 )
                 .await;
                 if let Err(e) = r {
@@ -1076,6 +1076,51 @@ mod tests {
                 else { result.unwrap(); assert_eq!(data, b"hello"); }
                 drop(s); pool.reset(); server.abort();
             }
+        }).await;
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn quiet_stretches_grpc_keepalive() {
+        struct ResetQuiet;
+        impl Drop for ResetQuiet {
+            fn drop(&mut self) {
+                rv_xhttp::transport::set_quiet(false);
+            }
+        }
+        rv_xhttp::transport::set_quiet(true);
+        let _guard = ResetQuiet;
+        tokio::task::LocalSet::new().run_until(async {
+            let (client, server_io) = tokio::io::duplex(1 << 16);
+            let observed = Rc::new(Cell::new(0));
+            let server_io = ObservedReads { inner: server_io, bytes: observed.clone() };
+            let server = tokio::task::spawn_local(async move {
+                let mut c = h2::server::handshake(server_io).await.unwrap();
+                let mut responses = Vec::new();
+                while let Some(Ok((_req, mut reply))) = c.accept().await {
+                    responses.push(reply.send_response(http::Response::new(()), false).unwrap());
+                }
+            });
+            let config = serde_json::json!({"outbounds": [{"protocol": "trojan", "settings": {"servers": [{"address": "127.0.0.1", "port": 1, "password": "loopback-test"}]},
+                "streamSettings": {"network": "grpc", "grpcSettings": {"idle_timeout": 10, "health_check_timeout": 1, "permit_without_stream": true}}}]});
+            let p = rv_config::parse_subscription(&config.to_string()).unwrap().remove(0);
+            let out = p.outbounds.iter().find(|o| o.kind.is_proxy()).unwrap();
+            let rv_config::Network::Grpc(g) = &out.stream.network else { panic!() };
+            let dialer = Dialer::new(&p, &out.stream, "127.0.0.1", 1, None).unwrap();
+            let pool = Pool::new(g, dialer, "test.local".into());
+            let bdp = rv_xhttp::activity::Bdp::new();
+            let (client, activity) = rv_xhttp::activity::ActivityIo::with_bdp(client, Some(bdp.clone()));
+            let (send, conn) = h2::client::handshake(client).await.unwrap();
+            *pool.conn.borrow_mut() = Some(pool.connected(send, conn, activity, Some(bdp)));
+            let stream = pool.open().await.unwrap();
+            for _ in 0..50 { tokio::task::yield_now().await; }
+            drop(stream);
+            for _ in 0..50 { tokio::task::yield_now().await; }
+            let before = observed.get();
+            tokio::time::advance(Duration::from_secs(60)).await;
+            for _ in 0..50 { tokio::task::yield_now().await; }
+            assert_eq!(observed.get(), before, "quiet gRPC sent keepalive PING before 240s");
+            pool.reset();
+            server.abort();
         }).await;
     }
 }
