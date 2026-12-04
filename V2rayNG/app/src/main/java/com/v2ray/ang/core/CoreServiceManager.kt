@@ -1297,6 +1297,7 @@ object CoreServiceManager {
                 Intent.ACTION_SCREEN_OFF -> {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Screen off")
                     NotificationManager.stopSpeedNotification()
+                    SessionLogRecorder.onScreenOff()
                 }
 
                 Intent.ACTION_SCREEN_ON -> {

@@ -1,7 +1,12 @@
 package com.v2ray.ang.handler
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Process
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.service.CoreProxyOnlyService
+import com.v2ray.ang.service.CoreRootService
+import com.v2ray.ang.service.CoreVpnService
 import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.AppConfig
@@ -23,6 +28,12 @@ object SessionLogStore {
     /** A session whose daemon stopped refreshing it for this long is over, however it ended. */
     private const val STALE_AFTER_MS = 20_000L
 
+    private val CORE_SERVICE_CLASSES = setOf(
+        CoreVpnService::class.java.name,
+        CoreRootService::class.java.name,
+        CoreProxyOnlyService::class.java.name,
+    )
+
     data class Session(
         val id: String,
         val startedAt: Long,
@@ -34,13 +45,52 @@ object SessionLogStore {
         val subscriptionId: String,
         val subscriptionName: String,
         var records: Int = 0,
+        val daemonPid: Int? = null,
     ) {
-        fun isActive(now: Long = System.currentTimeMillis()): Boolean =
-            endedAt == null && now - lastSeenAt < STALE_AFTER_MS
+        fun isActive(now: Long = System.currentTimeMillis(), aliveDaemonPids: Set<Int>? = null): Boolean {
+            if (endedAt != null) return false
+            val pid = daemonPid
+            if (pid != null && aliveDaemonPids != null) return pid in aliveDaemonPids
+            return now - lastSeenAt < STALE_AFTER_MS
+        }
 
         /** Up to now while active; a session cut off without a clean stop ends where it was last seen. */
-        fun durationMs(now: Long = System.currentTimeMillis()): Long =
-            ((endedAt ?: if (isActive(now)) now else lastSeenAt) - startedAt).coerceAtLeast(0)
+        fun durationMs(now: Long = System.currentTimeMillis(), aliveDaemonPids: Set<Int>? = null): Long =
+            ((endedAt ?: if (isActive(now, aliveDaemonPids)) now else lastSeenAt) - startedAt).coerceAtLeast(0)
+    }
+
+    @Suppress("DEPRECATION")
+    fun aliveDaemonPids(context: Context): Set<Int> {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return emptySet()
+        return runCatching {
+            am.getRunningServices(Int.MAX_VALUE).orEmpty()
+                .filter { it.started && it.service.className in CORE_SERVICE_CLASSES }
+                .mapTo(HashSet()) { it.pid }
+        }.getOrDefault(emptySet())
+    }
+
+    fun activeSessionIds(
+        sessions: List<Session>,
+        now: Long = System.currentTimeMillis(),
+        aliveDaemonPids: Set<Int>? = null,
+    ): Set<String> {
+        val active = HashSet<String>()
+        val newestByPid = HashMap<Int, Session>()
+        for (session in sessions) {
+            if (session.endedAt != null) continue
+            val pid = session.daemonPid
+            if (pid != null && aliveDaemonPids != null) {
+                if (pid !in aliveDaemonPids) continue
+                val prev = newestByPid[pid]
+                if (prev == null || session.startedAt > prev.startedAt) {
+                    newestByPid[pid] = session
+                }
+            } else if (session.isActive(now, aliveDaemonPids)) {
+                active.add(session.id)
+            }
+        }
+        newestByPid.values.forEach { active.add(it.id) }
+        return active
     }
 
     private fun dir(context: Context): File =
@@ -62,6 +112,7 @@ object SessionLogStore {
                 .joinToString(":"),
             subscriptionId = profile.subscriptionId,
             subscriptionName = subscription?.remarks.orEmpty(),
+            daemonPid = Process.myPid(),
         )
         save(context, session)
         trim(context)
@@ -103,7 +154,9 @@ object SessionLogStore {
 
     /** Everything except a session still being written, which its daemon would only recreate. */
     fun clear(context: Context) {
-        list(context).filterNot { it.isActive() }.forEach { delete(context, it.id) }
+        val sessions = list(context)
+        val activeIds = activeSessionIds(sessions, aliveDaemonPids = aliveDaemonPids(context))
+        sessions.filterNot { it.id in activeIds }.forEach { delete(context, it.id) }
     }
 
     /** All of it, the running session included: for the disguise lock, where nothing may remain. */
