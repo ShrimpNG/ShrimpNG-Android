@@ -1008,4 +1008,6 @@
     <string name="summary_pref_vpn_metered">Mark the VPN interface as metered to restrict background downloads and sync over the tunnel (API 29+).</string>
     <string name="title_pref_tunnel_watchdog_failover">Switch server on tunnel failure</string>
     <string name="summary_pref_tunnel_watchdog_failover">When the watchdog detects a dead tunnel, try switching to another reachable favorite or subscription server.</string>
+    <string name="title_pref_auto_switch_network_server">Auto-switch network-tagged servers</string>
+    <string name="summary_pref_auto_switch_network_server">Automatically switch to a compatible server when switching between Wi-Fi and mobile data for servers tagged only Wi-Fi / only Mobile.</string>
 </resources>

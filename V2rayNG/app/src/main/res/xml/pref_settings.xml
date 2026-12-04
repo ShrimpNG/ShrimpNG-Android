@@ -57,6 +57,11 @@
             android:key="pref_tunnel_watchdog_failover"
             android:summary="@string/summary_pref_tunnel_watchdog_failover"
             android:title="@string/title_pref_tunnel_watchdog_failover" />
+        <CheckBoxPreference
+            android:defaultValue="true"
+            android:key="pref_auto_switch_network_server"
+            android:summary="@string/summary_pref_auto_switch_network_server"
+            android:title="@string/title_pref_auto_switch_network_server" />
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/title_core_category">

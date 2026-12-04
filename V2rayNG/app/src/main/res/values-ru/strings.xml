@@ -1004,4 +1004,6 @@
     <string name="summary_pref_vpn_metered">Помечать VPN как лимитную сеть, чтобы ограничить фоновые загрузки и синхронизацию (Android 10+).</string>
     <string name="title_pref_tunnel_watchdog_failover">Переключать сервер при сбое туннеля</string>
     <string name="summary_pref_tunnel_watchdog_failover">Если watchdog обнаружит зависший туннель, пробовать переключиться на другой доступный избранный или сервер из подписки.</string>
+    <string name="title_pref_auto_switch_network_server">Автопереключение серверов по типу сети</string>
+    <string name="summary_pref_auto_switch_network_server">Автоматически переключаться на совместимый сервер при смене Wi-Fi и мобильной сети для узлов с метками only Wi-Fi / only Mobile.</string>
 </resources>
