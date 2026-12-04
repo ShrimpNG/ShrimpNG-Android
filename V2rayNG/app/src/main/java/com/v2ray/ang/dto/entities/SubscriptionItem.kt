@@ -22,5 +22,6 @@ data class SubscriptionItem(
     var trafficTotalBytes: Long? = null,
     var expireAtSeconds: Long? = null,
     var hiddenFromHome: Boolean = false,
+    var sendHwid: Boolean = true,
 )
 

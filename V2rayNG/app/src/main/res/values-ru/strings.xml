@@ -1000,4 +1000,7 @@
     <string name="routing_simple_v2_status_saved">Настройки сохранены.</string>
     <string name="routing_simple_v2_status_saved_disconnected">Настройки сохранены. Подключение выключено.</string>
     <string name="routing_simple_v2_trusted_override">Текущий Wi-Fi доверенный. Исключение для этой сети направляет сайты мимо прокси независимо от списка.</string>
+    <string name="title_pref_hwid_domain_scoped">Отдельный HWID для каждого домена</string>
+    <string name="summary_pref_hwid_domain_scoped">Вычислять отдельный хешированный HWID для каждого сервера подписки вместо одного общего идентификатора.</string>
+    <string name="sub_setting_send_hwid">Отправлять ID устройства (HWID)</string>
 </resources>
