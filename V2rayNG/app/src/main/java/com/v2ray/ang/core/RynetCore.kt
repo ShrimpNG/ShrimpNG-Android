@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import com.google.gson.JsonArray
 import com.google.gson.JsonPrimitive
 import com.v2ray.ang.AppConfig
@@ -134,6 +135,7 @@ object RynetCore {
         handle = h
         running = Started(service, config, options)
         lastGeneration = -1L
+        setQuiet(service.getSystemService(PowerManager::class.java)?.isInteractive == false)
         LogUtil.i(AppConfig.TAG, "ryNet: started")
     }
 
@@ -143,12 +145,22 @@ object RynetCore {
         if (h == 0L) return
         handle = 0L
         running = null
+        runCatching { Native.setQuiet(false) }
         try {
             Native.stop(h)
         } catch (t: Throwable) {
             LogUtil.e(AppConfig.TAG, "ryNet: stop failed", t)
         }
         LogUtil.i(AppConfig.TAG, "ryNet: stopped")
+    }
+
+    fun setQuiet(quiet: Boolean) {
+        if (!isRunning) return
+        try {
+            Native.setQuiet(quiet)
+        } catch (t: Throwable) {
+            LogUtil.w(AppConfig.TAG, "ryNet: setQuiet($quiet) failed: ${t.message}")
+        }
     }
 
     /** The underlying network changed: the core drops its pooled connections and takes the new DNS. */

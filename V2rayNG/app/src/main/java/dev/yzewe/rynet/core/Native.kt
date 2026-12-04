@@ -74,6 +74,8 @@ object Native {
     ): String
 
     external fun flushLog()
+
+    external fun setQuiet(quiet: Boolean)
 }
 
 /** Progress callback of [Native.ping]; called by name from the core. */
