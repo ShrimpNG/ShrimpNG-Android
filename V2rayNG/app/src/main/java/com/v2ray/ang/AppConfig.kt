@@ -200,6 +200,7 @@ object AppConfig {
     const val PREF_FINGERPRINT_AUTO_FALLBACK = "pref_fingerprint_auto_fallback"
     const val PREF_TUNNEL_WATCHDOG = "pref_tunnel_watchdog"
     const val PREF_VPN_METERED = "pref_vpn_metered"
+    const val PREF_TUNNEL_WATCHDOG_FAILOVER = "pref_tunnel_watchdog_failover"
 
     /**
      * Firewall. Blocked targets are stored as package names / plain strings rather than UIDs,

@@ -51,6 +51,12 @@
             android:key="pref_tunnel_watchdog"
             android:summary="@string/summary_pref_tunnel_watchdog"
             android:title="@string/title_pref_tunnel_watchdog" />
+        <CheckBoxPreference
+            android:defaultValue="false"
+            android:dependency="pref_tunnel_watchdog"
+            android:key="pref_tunnel_watchdog_failover"
+            android:summary="@string/summary_pref_tunnel_watchdog_failover"
+            android:title="@string/title_pref_tunnel_watchdog_failover" />
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/title_core_category">

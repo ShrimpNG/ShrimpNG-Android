@@ -28,6 +28,7 @@ import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.handler.ConnectionLogRecorder
 import com.v2ray.ang.handler.SessionLogRecorder
 import com.v2ray.ang.handler.ConnectionTimer
+import com.v2ray.ang.handler.FavoritesManager
 import com.v2ray.ang.handler.FingerprintManager
 import com.v2ray.ang.handler.FingerprintProbe
 import com.v2ray.ang.handler.MmkvManager
@@ -95,6 +96,12 @@ object CoreServiceManager {
 
     @Volatile
     private var screenOffElapsedMs = 0L
+
+    @Volatile
+    private var watchdogConsecutiveFailures = 0
+
+    @Volatile
+    private var watchdogLastRestartElapsedMs = 0L
 
     /** How long a start waits for the previous core's shutdown, which runs off the main thread. */
     private const val PENDING_STOP_WAIT_MS = 5_000L
@@ -500,6 +507,8 @@ object CoreServiceManager {
         } else {
             0L
         }
+        watchdogConsecutiveFailures = 0
+        watchdogLastRestartElapsedMs = 0L
         // What an in-app update reads to know a connection is up to bring back (AppUpdateManager).
         MmkvManager.encodeSettings(AppConfig.PREF_CORE_ACTIVE, true)
         ConnectionTimer.resetStarted()
@@ -604,6 +613,8 @@ object CoreServiceManager {
         watchdogJob?.cancel()
         watchdogJob = null
         screenOffElapsedMs = 0L
+        watchdogConsecutiveFailures = 0
+        watchdogLastRestartElapsedMs = 0L
 
         synchronized(coreLock) {
             stopGeneration++
@@ -765,6 +776,11 @@ object CoreServiceManager {
         if (FingerprintProbe.isSearching(profile)) return
         if (System.currentTimeMillis() - coreStartedAt < WATCHDOG_GRACE_MS) return
 
+        if (reason == "network changed") {
+            watchdogConsecutiveFailures = 0
+            watchdogLastRestartElapsedMs = 0L
+        }
+
         synchronized(this) {
             if (watchdogJob?.isActive == true) return
             watchdogJob = CoroutineScope(Dispatchers.IO).launch {
@@ -774,14 +790,55 @@ object CoreServiceManager {
                     LogUtil.i(AppConfig.TAG, "Watchdog: no network after $reason, nothing to judge")
                     return@launch
                 }
-                if (probeTunnel()) return@launch
+                if (probeTunnel()) {
+                    watchdogConsecutiveFailures = 0
+                    watchdogLastRestartElapsedMs = 0L
+                    return@launch
+                }
 
                 // Once more, on the other URL, before deciding: the first attempt may have hit
                 // the tail of the wake-up rather than a dead tunnel.
                 delay(WATCHDOG_RETRY_DELAY_MS)
                 if (!coreRunning() || !hasUsableNetwork(service)) return@launch
-                if (probeTunnel(second = true)) return@launch
+                if (probeTunnel(second = true)) {
+                    watchdogConsecutiveFailures = 0
+                    watchdogLastRestartElapsedMs = 0L
+                    return@launch
+                }
 
+                val failures = ++watchdogConsecutiveFailures
+                val now = SystemClock.elapsedRealtime()
+                if (!TunnelWatchdogPolicy.isAllowedByBackoff(failures, watchdogLastRestartElapsedMs, now)) {
+                    LogUtil.i(AppConfig.TAG, "Watchdog: skipping restart after $reason due to backoff (failures=$failures)")
+                    return@launch
+                }
+
+                if (MmkvManager.decodeSettingsBool(AppConfig.PREF_TUNNEL_WATCHDOG_FAILOVER, false)) {
+                    val allProfiles = MmkvManager.decodeAllServerList().mapNotNull { g ->
+                        MmkvManager.decodeServerConfig(g)?.let { g to it }
+                    }
+                    val candidates = TunnelWatchdogPolicy.selectFailoverCandidates(
+                        currentGuid = currentGuid.orEmpty(),
+                        currentSubId = profile.subscriptionId,
+                        favoriteKeys = FavoritesManager.all(),
+                        profiles = allProfiles,
+                    )
+                    val reachable = candidates.firstOrNull { (_, cand) ->
+                        val port = cand.serverPort?.toIntOrNull() ?: -1
+                        SpeedtestManager.socketConnectTime(cand.server.orEmpty(), port, 1500) >= 0
+                    }
+                    if (reachable != null) {
+                        val (candGuid, cand) = reachable
+                        LogUtil.w(AppConfig.TAG, "Watchdog: failing over to '${cand.remarks}' after $reason")
+                        MmkvManager.setSelectServer(candGuid)
+                        watchdogLastRestartElapsedMs = now
+                        watchdogConsecutiveFailures = 0
+                        requestRestart("watchdog failover to ${cand.remarks}", refresh = false)
+                        return@launch
+                    }
+                }
+
+                watchdogLastRestartElapsedMs = now
                 LogUtil.w(AppConfig.TAG, "Watchdog: tunnel carries no traffic after $reason, reloading core")
                 requestRestart("watchdog after $reason", refresh = false)
             }

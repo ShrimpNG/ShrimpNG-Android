@@ -1002,4 +1002,6 @@
     <string name="routing_simple_v2_trusted_override">Текущий Wi-Fi доверенный. Исключение для этой сети направляет сайты мимо прокси независимо от списка.</string>
     <string name="title_pref_vpn_metered">Считать VPN тарифицируемым</string>
     <string name="summary_pref_vpn_metered">Помечать VPN как лимитную сеть, чтобы ограничить фоновые загрузки и синхронизацию (Android 10+).</string>
+    <string name="title_pref_tunnel_watchdog_failover">Переключать сервер при сбое туннеля</string>
+    <string name="summary_pref_tunnel_watchdog_failover">Если watchdog обнаружит зависший туннель, пробовать переключиться на другой доступный избранный или сервер из подписки.</string>
 </resources>
