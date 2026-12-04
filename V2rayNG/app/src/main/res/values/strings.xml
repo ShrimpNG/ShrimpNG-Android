@@ -1010,4 +1010,5 @@
     <string name="summary_pref_tunnel_watchdog_failover">When the watchdog detects a dead tunnel, try switching to another reachable favorite or subscription server.</string>
     <string name="title_pref_auto_switch_network_server">Auto-switch network-tagged servers</string>
     <string name="summary_pref_auto_switch_network_server">Automatically switch to a compatible server when switching between Wi-Fi and mobile data for servers tagged only Wi-Fi / only Mobile.</string>
+    <string name="toast_sub_refresh_in_progress">Subscription update is already in progress</string>
 </resources>
