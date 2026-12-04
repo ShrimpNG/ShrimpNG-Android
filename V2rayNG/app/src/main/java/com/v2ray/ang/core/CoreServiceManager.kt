@@ -1298,6 +1298,7 @@ object CoreServiceManager {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Screen off")
                     NotificationManager.stopSpeedNotification()
                     RynetCore.setQuiet(true)
+                    SessionLogRecorder.onScreenOff()
                 }
 
                 Intent.ACTION_SCREEN_ON -> {
