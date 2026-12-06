@@ -54,7 +54,7 @@
 
     <application
         android:name=".AngApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:banner="@mipmap/ic_banner"
         android:enableOnBackInvokedCallback="true"
         android:icon="${appIcon}"

@@ -455,7 +455,7 @@ object CoreServiceManager {
         val planned = if (service is VpnService) checkNotNull(tunnel) else XrayTunnel.plan(CoreEngine.plan(guid, config))
         tunnel = planned
         val result = CoreConfigManager.getV2rayConfigForCore(service, guid, planned)
-        LogUtil.d(AppConfig.TAG, result.content)
+        LogUtil.d(AppConfig.TAG, "Core config built: engine=${planned.engine}, bytes=${result.content.length}")
         if (!result.status) {
             error(result.errorMessage.ifBlank { "Failed to get V2Ray config" })
         }
@@ -993,7 +993,7 @@ object CoreServiceManager {
             }
             return
         }
-        LogUtil.d(AppConfig.TAG, result.content)
+        LogUtil.d(AppConfig.TAG, "Core config rebuilt: engine=${planned.engine}, bytes=${result.content.length}")
         if (generation != stopGeneration) return
         if (refresh && result.notice.isNotEmpty()) mainHandler.post { service.toast(result.notice) }
 

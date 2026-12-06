@@ -1010,4 +1010,7 @@
     <string name="title_pref_hwid_domain_scoped">Отдельный HWID для каждого домена</string>
     <string name="summary_pref_hwid_domain_scoped">Вычислять отдельный хешированный HWID для каждого сервера подписки вместо одного общего идентификатора.</string>
     <string name="sub_setting_send_hwid">Отправлять ID устройства (HWID)</string>
+    <string name="url_scheme_import_title">Импортировать конфигурацию?</string>
+    <string name="url_scheme_import_message">Разрешить импорт из внешнего источника?\n\n%1$s</string>
+    <string name="url_scheme_import_confirm">Импортировать</string>
 </resources>

@@ -2,7 +2,9 @@ package com.v2ray.ang.handler
 
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.entities.WebDavConfig
+import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.LogUtil
+import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
@@ -16,8 +18,13 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 
 object WebDavManager {
+    private val lock = Any()
+    @Volatile
     private var cfg: WebDavConfig? = null
+    @Volatile
     private var client: OkHttpClient? = null
+
+    internal fun isAllowedWebDavUrl(rawUrl: String?): Boolean = Utils.isValidSubUrl(rawUrl)
 
     /**
      * Initialize the WebDAV manager with a configuration and build an OkHttp client.
@@ -25,13 +32,21 @@ object WebDavManager {
      * @param config WebDavConfig containing baseUrl, credentials, remoteBasePath and timeoutSeconds.
      */
     fun init(config: WebDavConfig) {
-        cfg = config
-        client = OkHttpClient.Builder()
-            .connectTimeout(config.timeoutSeconds, TimeUnit.SECONDS)
-            .readTimeout(config.timeoutSeconds, TimeUnit.SECONDS)
-            .writeTimeout(config.timeoutSeconds, TimeUnit.SECONDS)
-            .callTimeout(config.timeoutSeconds, TimeUnit.SECONDS)
-            .build()
+        synchronized(lock) {
+            if (!isAllowedWebDavUrl(config.baseUrl)) {
+                cfg = null
+                client = null
+                LogUtil.w(AppConfig.TAG, "WebDAV: rejecting insecure non-HTTPS URL: ${Utils.redactUrlForLog(config.baseUrl)}")
+                return
+            }
+            cfg = config
+            client = HttpUtil.newClientBuilder()
+                .connectTimeout(config.timeoutSeconds, TimeUnit.SECONDS)
+                .readTimeout(config.timeoutSeconds, TimeUnit.SECONDS)
+                .writeTimeout(config.timeoutSeconds, TimeUnit.SECONDS)
+                .callTimeout(config.timeoutSeconds, TimeUnit.SECONDS)
+                .build()
+        }
     }
 
     /**
@@ -44,14 +59,15 @@ object WebDavManager {
      * @return true if upload succeeded (HTTP 2xx), false otherwise.
      */
     suspend fun uploadFile(localFile: File, remoteFileName: String): Boolean = withContext(Dispatchers.IO) {
-        val remote = buildRemoteUrl(remoteFileName)
+        val (currentCfg, cl) = synchronized(lock) { cfg to client }
+        if (currentCfg == null || cl == null || !isAllowedWebDavUrl(currentCfg.baseUrl)) return@withContext false
+        val remote = buildRemoteUrl(currentCfg, remoteFileName)
+        val redactedRemote = Utils.redactUrlForLog(remote)
         try {
-            val cl = client ?: return@withContext false
-
             // Ensure parent directories exist
             val dirPath = remote.substringBeforeLast('/')
             if (dirPath != remote) {
-                ensureRemoteDirs(dirPath)
+                ensureRemoteDirs(cl, currentCfg, dirPath)
             }
 
             // Determine content type based on file extension
@@ -63,18 +79,18 @@ object WebDavManager {
             }.toMediaTypeOrNull()
 
             val body = localFile.asRequestBody(mediaType)
-            val req = applyAuth(Request.Builder().url(remote).put(body)).build()
+            val req = applyAuth(currentCfg, Request.Builder().url(remote).put(body)).build()
             cl.newCall(req).execute().use { resp ->
                 val success = resp.isSuccessful
                 if (success) {
-                    LogUtil.i(AppConfig.TAG, "WebDAV upload success: $remote")
+                    LogUtil.i(AppConfig.TAG, "WebDAV upload success: $redactedRemote")
                 } else {
-                    LogUtil.e(AppConfig.TAG, "WebDAV upload failed: $remote (HTTP ${resp.code})")
+                    LogUtil.e(AppConfig.TAG, "WebDAV upload failed: $redactedRemote (HTTP ${resp.code})")
                 }
                 return@withContext success
             }
         } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "WebDAV upload exception: $remote", e)
+            LogUtil.e(AppConfig.TAG, "WebDAV upload exception: $redactedRemote", e)
             return@withContext false
         }
     }
@@ -87,13 +103,15 @@ object WebDavManager {
      * @return true if download and write succeeded, false otherwise.
      */
     suspend fun downloadFile(remoteFileName: String, destFile: File): Boolean = withContext(Dispatchers.IO) {
-        val remote = buildRemoteUrl(remoteFileName)
+        val (currentCfg, cl) = synchronized(lock) { cfg to client }
+        if (currentCfg == null || cl == null || !isAllowedWebDavUrl(currentCfg.baseUrl)) return@withContext false
+        val remote = buildRemoteUrl(currentCfg, remoteFileName)
+        val redactedRemote = Utils.redactUrlForLog(remote)
         try {
-            val cl = client ?: return@withContext false
-            val req = applyAuth(Request.Builder().url(remote).get()).build()
+            val req = applyAuth(currentCfg, Request.Builder().url(remote).get()).build()
             cl.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    LogUtil.e(AppConfig.TAG, "WebDAV download failed: $remote (HTTP ${resp.code})")
+                    LogUtil.e(AppConfig.TAG, "WebDAV download failed: $redactedRemote (HTTP ${resp.code})")
                     return@withContext false
                 }
 
@@ -104,60 +122,35 @@ object WebDavManager {
                     }
                 }
 
-                LogUtil.i(AppConfig.TAG, "WebDAV download success: $remote")
+                LogUtil.i(AppConfig.TAG, "WebDAV download success: $redactedRemote")
                 return@withContext true
             }
         } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "WebDAV download exception: $remote", e)
+            LogUtil.e(AppConfig.TAG, "WebDAV download exception: $redactedRemote", e)
             return@withContext false
         }
     }
 
-    /**
-     * Build a full remote URL by combining the configured base URL, the configured
-     * remote base path and a file name provided by the caller.
-     *
-     * Example: baseUrl="https://example.com/remote.php/dav", remoteBasePath="backups",
-     * remoteFileName="backup_ng.zip" => "https://example.com/remote.php/dav/backups/backup_ng.zip"
-     *
-     * @param remoteFileName A file name relative to the configured remoteBasePath (no leading slash required).
-     * @return Full URL string used for HTTP operations.
-     */
-    private fun buildRemoteUrl(remoteFileName: String): String {
-        val base = cfg?.baseUrl?.trimEnd('/') ?: ""
+    private fun buildRemoteUrl(currentCfg: WebDavConfig, remoteFileName: String): String {
+        val base = currentCfg.baseUrl.trimEnd('/')
         // Use configured remoteBasePath when not empty; otherwise fallback to AppConfig.WEBDAV_BACKUP_DIR
-        val basePathConfigured = cfg?.remoteBasePath?.trim('/')?.takeIf { it.isNotEmpty() }
+        val basePathConfigured = currentCfg.remoteBasePath?.trim('/')?.takeIf { it.isNotEmpty() }
         val basePath = basePathConfigured ?: AppConfig.WEBDAV_BACKUP_DIR
         val rel = remoteFileName.trimStart('/')
         return if (basePath.isEmpty()) "$base/$rel" else "$base/$basePath/$rel"
     }
 
-    /**
-     * Apply HTTP Basic authentication headers to the given request builder when
-     * username is configured in `cfg`.
-     *
-     * @param builder OkHttp Request.Builder to modify.
-     * @return The same builder instance with Authorization header applied if credentials exist.
-     */
-    private fun applyAuth(builder: Request.Builder): Request.Builder {
-        val username = cfg?.username
-        val password = cfg?.password
+    private fun applyAuth(currentCfg: WebDavConfig, builder: Request.Builder): Request.Builder {
+        val username = currentCfg.username
+        val password = currentCfg.password
         if (!username.isNullOrEmpty()) {
             builder.header("Authorization", Credentials.basic(username, password ?: ""))
         }
         return builder
     }
 
-    /**
-     * Ensure that each directory segment in the given directory URL exists on the
-     * WebDAV server. This issues MKCOL requests for each segment in a best-effort
-     * manner and ignores errors for segments that already exist.
-     *
-     * @param dirUrl Absolute URL to the directory that should exist (e.g. https://.../backups)
-     */
-    private fun ensureRemoteDirs(dirUrl: String) {
+    private fun ensureRemoteDirs(cl: OkHttpClient, currentCfg: WebDavConfig, dirUrl: String) {
         try {
-            val cl = client ?: return
             val url = URL(dirUrl)
             val segments = url.path.split("/").filter { it.isNotEmpty() }
             var accum = ""
@@ -165,11 +158,11 @@ object WebDavManager {
                 accum += "/$seg"
                 val mkUrl = URL(url.protocol, url.host, if (url.port == -1) -1 else url.port, accum).toString()
                 try {
-                    val req = applyAuth(Request.Builder().url(mkUrl).method("MKCOL", null)).build()
+                    val req = applyAuth(currentCfg, Request.Builder().url(mkUrl).method("MKCOL", null)).build()
                     cl.newCall(req).execute().use { resp ->
                         // 201 Created or 405 Method Not Allowed (already exists) are acceptable
                         if (resp.code != 201 && resp.code != 405 && resp.code != 409) {
-                            LogUtil.w(AppConfig.TAG, "WebDAV MKCOL $mkUrl returned ${resp.code}")
+                            LogUtil.w(AppConfig.TAG, "WebDAV MKCOL ${Utils.redactUrlForLog(mkUrl)} returned ${resp.code}")
                         }
                     }
                 } catch (_: Exception) {

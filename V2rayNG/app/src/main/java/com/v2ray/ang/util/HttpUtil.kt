@@ -28,6 +28,8 @@ object HttpUtil {
 
     private val baseClient: OkHttpClient by lazy { OkHttpClient.Builder().build() }
 
+    fun newClientBuilder(): OkHttpClient.Builder = baseClient.newBuilder()
+
     /** Remnawave `/api/sub/{uuid}/{clientType}` path segments. */
     private val SUBSCRIPTION_CLIENT_TYPES = setOf(
         "stash", "singbox", "mihomo", "json", "v2ray-json", "clash",
@@ -44,12 +46,19 @@ object HttpUtil {
     fun toIdnUrl(str: String): String {
         val url = URL(str)
         val host = url.host
-        val asciiHost = IDN.toASCII(url.host, IDN.ALLOW_UNASSIGNED)
-        if (host != asciiHost) {
-            return str.replace(host, asciiHost)
-        } else {
-            return str
-        }
+        val asciiHost = IDN.toASCII(host, IDN.ALLOW_UNASSIGNED)
+        if (host == asciiHost || host.isEmpty()) return str
+        val schemeEnd = str.indexOf("://")
+        if (schemeEnd < 0) return str
+        val authorityStart = schemeEnd + 3
+        val authorityEnd = str.indexOfAny(charArrayOf('/', '?', '#'), authorityStart).let { if (it < 0) str.length else it }
+        val authority = str.substring(authorityStart, authorityEnd)
+        val userInfoEnd = authority.lastIndexOf('@')
+        val hostStartInAuthority = if (userInfoEnd >= 0) userInfoEnd + 1 else 0
+        val hostIdx = authority.indexOf(host, hostStartInAuthority)
+        if (hostIdx < 0) return str
+        val absHostStart = authorityStart + hostIdx
+        return str.substring(0, absHostStart) + asciiHost + str.substring(absHostStart + host.length)
     }
 
     /**

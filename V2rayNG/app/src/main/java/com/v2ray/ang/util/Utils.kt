@@ -1,6 +1,7 @@
 package com.v2ray.ang.util
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -8,12 +9,13 @@ import android.content.res.Configuration.UI_MODE_NIGHT_MASK
 import android.content.res.Configuration.UI_MODE_NIGHT_NO
 import android.os.Build
 import android.os.LocaleList
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.text.Editable
 import android.util.Base64
 import android.util.Patterns
-import com.v2ray.ang.dto.entities.ProfileItem
 import android.webkit.URLUtil
+import com.v2ray.ang.dto.entities.ProfileItem
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.v2ray.ang.AppConfig
@@ -77,7 +79,7 @@ object Utils {
     fun getClipboard(context: Context): String {
         return try {
             val cmb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cmb.primaryClip?.getItemAt(0)?.text.toString()
+            cmb.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to get clipboard content", e)
             ""
@@ -89,11 +91,17 @@ object Utils {
      *
      * @param context The context to use.
      * @param content The text to set to the clipboard.
+     * @param sensitive Mark clipboard item sensitive on Android 13+ so it stays hidden in previews.
      */
-    fun setClipboard(context: Context, content: String) {
+    fun setClipboard(context: Context, content: String, sensitive: Boolean = false) {
         try {
             val cmb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clipData = ClipData.newPlainText(null, content)
+            if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clipData.description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
             cmb.setPrimaryClip(clipData)
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to set clipboard content", e)
@@ -582,26 +590,42 @@ object Utils {
      * @param value The string to check.
      * @return True if the string is a valid subscription URL, false otherwise.
      */
+    fun redactUrlForLog(rawUrl: String?): String {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return "<empty>"
+        return try {
+            val uri = URI(fixIllegalUrl(trimmed))
+            val scheme = uri.scheme?.takeIf { it.isNotBlank() } ?: return "<redacted-url>"
+            val host = uri.host?.takeIf { it.isNotBlank() } ?: return "<redacted-url>"
+            val port = if (uri.port != -1) ":${uri.port}" else ""
+            "$scheme://$host$port/..."
+        } catch (_: Exception) {
+            "<redacted-url>"
+        }
+    }
+
+    internal fun isSafeHttpHost(host: String?): Boolean {
+        val normalized = host?.trim()?.removeSurrounding("[", "]")?.lowercase(Locale.ROOT) ?: return false
+        if (normalized == "localhost" || normalized == LOOPBACK || normalized == "::1" || normalized == "0:0:0:0:0:0:0:1") {
+            return true
+        }
+        return isIpAddress(normalized) && AppConfig.PRIVATE_IP_LIST.any { isIpInCidr(normalized, it) }
+    }
+
     fun isValidSubUrl(value: String?): Boolean {
-        if (value.isNullOrEmpty()) return false
+        if (value.isNullOrBlank()) return false
 
-        try {
-            if (URLUtil.isHttpsUrl(value)) return true
-            if (URLUtil.isHttpUrl(value)) {
-                if (value.contains(LOOPBACK)) return true
-
-                //Check private ip address
-                val uri = URI(fixIllegalUrl(value))
-                if (isIpAddress(uri.host)) {
-                    AppConfig.PRIVATE_IP_LIST.forEach {
-                        if (isIpInCidr(uri.host, it)) return true
-                    }
-                }
+        return try {
+            val uri = URI(fixIllegalUrl(value.trim()))
+            val host = uri.host
+            when {
+                uri.scheme.equals("https", ignoreCase = true) -> !host.isNullOrBlank()
+                uri.scheme.equals("http", ignoreCase = true) -> isSafeHttpHost(host)
+                else -> false
             }
         } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to validate subscription URL", e)
+            false
         }
-        return false
     }
 
     /**

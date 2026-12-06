@@ -65,7 +65,7 @@ object AngConfigManager {
                 return -1
             }
 
-            Utils.setClipboard(context, conf)
+            Utils.setClipboard(context, conf, sensitive = true)
 
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to share config to clipboard", e)
@@ -93,7 +93,7 @@ object AngConfigManager {
                 sb.appendLine()
             }
             if (sb.count() > 0) {
-                Utils.setClipboard(context, sb.toString())
+                Utils.setClipboard(context, sb.toString(), sensitive = true)
             }
             return sb.lines().count() - 1
         } catch (e: Exception) {
@@ -134,7 +134,7 @@ object AngConfigManager {
             if (guid == null) return -1
             val result = CoreConfigManager.getV2rayConfig(context, guid)
             if (result.status) {
-                Utils.setClipboard(context, result.content)
+                Utils.setClipboard(context, result.content, sensitive = true)
             } else {
                 return -1
             }
@@ -545,7 +545,7 @@ object AngConfigManager {
             if (!config.configType.isComplexType() && !hasUsableServer(config)) {
                 LogUtil.w(
                     AppConfig.TAG,
-                    "Subscription: dropping '${config.remarks}' (${config.configType}): unusable server '${config.server}' in $str"
+                    "Subscription: dropping '${config.remarks}' (${config.configType}): unusable server '${config.server}'"
                 )
                 return null
             }
@@ -633,7 +633,7 @@ object AngConfigManager {
                         return@tryWithLock SubscriptionUpdateResult(failureCount = 1)
                     }
                 }
-                LogUtil.i(AppConfig.TAG, url)
+                LogUtil.i(AppConfig.TAG, "Updating subscription: ${Utils.redactUrlForLog(url)}")
                 val userAgent = it.subscription.userAgent
                 val proxyUsername = SettingsManager.getSocksUsername()
                 val proxyPassword = SettingsManager.getSocksPassword()
