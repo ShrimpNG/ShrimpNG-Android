@@ -9,6 +9,9 @@ import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
 import com.v2ray.ang.ui.DecoyCalculatorActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 
 internal fun shouldGateBehindDecoy(decoyActive: Boolean, unlocked: Boolean, bypassGate: Boolean): Boolean =
@@ -111,11 +114,14 @@ object DecoyAutoLock {
         markLocked()
         // The journal is a "who browsed where" database — wipe it with the UI so auto-lock doesn't
         // leave a forensic trail behind a calculator icon. The toggle itself stays as the user set it.
-        if (FirewallManager.isLogEnabled()) {
-            FirewallManager.clearConnectionLog()
+        val appContext = live.firstOrNull()?.applicationContext
+        val wipeConnLog = FirewallManager.isLogEnabled()
+        if (wipeConnLog || appContext != null) {
+            CoroutineScope(Dispatchers.IO).launch {
+                if (wipeConnLog) FirewallManager.clearConnectionLog()
+                if (appContext != null) SessionLogStore.wipe(appContext)
+            }
         }
-        // Same for the history of connections: which servers, when, from which subscription.
-        live.firstOrNull()?.let { SessionLogStore.wipe(it.applicationContext) }
         // Every task of the app goes, Recents entries and their pictures included. Finishing
         // the client screens is not enough: opened from the calculator they sit on top of it in
         // one task, and that task stayed in Recents with the client's last screen as its picture.

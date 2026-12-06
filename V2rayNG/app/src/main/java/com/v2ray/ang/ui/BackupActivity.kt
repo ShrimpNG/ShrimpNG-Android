@@ -55,24 +55,30 @@ class BackupActivity : HelperBaseActivity() {
         }
 
         binding.layoutShare.setOnClickListener {
-            val shareDir = backupShareDir()
-            shareDir.listFiles()?.forEach { it.delete() }
-            val ret = backupConfigurationToCache(shareDir)
-            if (ret.first) {
-                startActivity(
-                    Intent.createChooser(
-                        Intent(Intent.ACTION_SEND).setType("application/zip")
-                            .setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            .putExtra(
-                                Intent.EXTRA_STREAM,
-                                FileProvider.getUriForFile(
-                                    this, BuildConfig.APPLICATION_ID + ".cache", File(ret.second)
-                                )
-                            ), getString(R.string.title_configuration_share)
-                    )
-                )
-            } else {
-                toastError(R.string.toast_failure)
+            showLoading()
+            lifecycleScope.launch(Dispatchers.IO) {
+                val shareDir = backupShareDir()
+                shareDir.listFiles()?.forEach { it.delete() }
+                val ret = backupConfigurationToCache(shareDir)
+                withContext(Dispatchers.Main) {
+                    hideLoading()
+                    if (ret.first) {
+                        startActivity(
+                            Intent.createChooser(
+                                Intent(Intent.ACTION_SEND).setType("application/zip")
+                                    .setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    .putExtra(
+                                        Intent.EXTRA_STREAM,
+                                        FileProvider.getUriForFile(
+                                            this@BackupActivity, BuildConfig.APPLICATION_ID + ".cache", File(ret.second)
+                                        )
+                                    ), getString(R.string.title_configuration_share)
+                            )
+                        )
+                    } else {
+                        toastError(R.string.toast_failure)
+                    }
+                }
             }
         }
 
@@ -147,23 +153,26 @@ class BackupActivity : HelperBaseActivity() {
             if (uri == null) {
                 return@launchFileChooser
             }
-            val targetFile = File(this.cacheDir.absolutePath, "${System.currentTimeMillis()}.zip")
-            try {
-                contentResolver.openInputStream(uri).use { input ->
-                    targetFile.outputStream().use { fileOut ->
-                        input?.copyTo(fileOut)
+            showLoading()
+            lifecycleScope.launch(Dispatchers.IO) {
+                val targetFile = File(cacheDir.absolutePath, "${System.currentTimeMillis()}.zip")
+                val restored = try {
+                    contentResolver.openInputStream(uri).use { input ->
+                        targetFile.outputStream().use { fileOut ->
+                            input?.copyTo(fileOut)
+                        }
                     }
+                    restoreConfiguration(targetFile)
+                } catch (e: Exception) {
+                    LogUtil.e(AppConfig.TAG, "Error during file restore", e)
+                    false
+                } finally {
+                    runCatching { targetFile.delete() }
                 }
-                if (restoreConfiguration(targetFile)) {
-                    toastSuccess(R.string.toast_success)
-                } else {
-                    toastError(R.string.toast_failure)
+                withContext(Dispatchers.Main) {
+                    hideLoading()
+                    if (restored) toastSuccess(R.string.toast_success) else toastError(R.string.toast_failure)
                 }
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "Error during file restore", e)
-                toastError(R.string.toast_failure)
-            } finally {
-                runCatching { targetFile.delete() }
             }
         }
     }
@@ -176,25 +185,32 @@ class BackupActivity : HelperBaseActivity() {
         val defaultFileName = "${getString(R.string.app_name)}_${dateFormatted}.zip"
 
         launchCreateDocument(defaultFileName) { uri ->
-            if (uri != null) {
-                try {
+            if (uri == null) return@launchCreateDocument
+            showLoading()
+            lifecycleScope.launch(Dispatchers.IO) {
+                var cachedZip: File? = null
+                val ok = try {
                     val ret = backupConfigurationToCache()
                     if (ret.first) {
-                        // Copy the cached zip file to user-selected location
+                        cachedZip = File(ret.second)
                         contentResolver.openOutputStream(uri)?.use { output ->
-                            File(ret.second).inputStream().use { input ->
+                            cachedZip.inputStream().use { input ->
                                 input.copyTo(output)
                             }
                         }
-                        // Clean up cache file
-                        File(ret.second).delete()
-                        toastSuccess(R.string.toast_success)
+                        true
                     } else {
-                        toastError(R.string.toast_failure)
+                        false
                     }
                 } catch (e: Exception) {
                     LogUtil.e(AppConfig.TAG, "Failed to backup configuration", e)
-                    toastError(R.string.toast_failure)
+                    false
+                } finally {
+                    runCatching { cachedZip?.delete() }
+                }
+                withContext(Dispatchers.Main) {
+                    hideLoading()
+                    if (ok) toastSuccess(R.string.toast_success) else toastError(R.string.toast_failure)
                 }
             }
         }

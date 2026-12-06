@@ -208,8 +208,8 @@ object RootProxyManager {
             appendLine("BIN='${bin.absolutePath}'")
             // Protect the core (this app process) from the Android low-memory killer.
             // system_server keeps recomputing oom_score_adj for app processes, so a single
-            // write would be reverted — re-pin it from a small root loop instead.
-            appendLine("nohup sh -c 'while true; do echo ${AppConfig.ROOT_OOM_SCORE} > /proc/$corePid/oom_score_adj 2>/dev/null; sleep 5; done' >/dev/null 2>&1 &")
+            // write would be reverted — re-pin it from a low-frequency root loop instead.
+            appendLine("nohup sh -c 'while true; do echo ${AppConfig.ROOT_OOM_SCORE} > /proc/$corePid/oom_score_adj 2>/dev/null; sleep 60; done' >/dev/null 2>&1 &")
             appendLine("echo \$! > '$oomGuardPid'")
             if (rynet) {
                 append(buildRynetTunSetup(ipv6 && captureDeviceTraffic))
