@@ -16,8 +16,30 @@ class ConnLogDao private constructor(context: Context) {
         val ids = ArrayList<Long>(entries.size)
         db.beginTransaction()
         try {
-            for (entry in entries) {
-                ids.add(db.insert(ConnLogDbHelper.TABLE, null, entry.toContentValues()))
+            db.compileStatement(
+                """
+                INSERT INTO ${ConnLogDbHelper.TABLE} (
+                    ${ConnLogDbHelper.COL_TS}, ${ConnLogDbHelper.COL_UID}, ${ConnLogDbHelper.COL_PACKAGE},
+                    ${ConnLogDbHelper.COL_NETWORK}, ${ConnLogDbHelper.COL_DEST_IP}, ${ConnLogDbHelper.COL_DEST_PORT},
+                    ${ConnLogDbHelper.COL_SRC_PORT}, ${ConnLogDbHelper.COL_BLOCKED}, ${ConnLogDbHelper.COL_HITS},
+                    ${ConnLogDbHelper.COL_DOMAIN}
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent()
+            ).use { statement ->
+                for (entry in entries) {
+                    statement.clearBindings()
+                    statement.bindLong(1, entry.ts)
+                    statement.bindLong(2, entry.uid.toLong())
+                    if (entry.packageName != null) statement.bindString(3, entry.packageName) else statement.bindNull(3)
+                    statement.bindString(4, entry.network)
+                    statement.bindString(5, entry.destIp)
+                    statement.bindLong(6, entry.destPort.toLong())
+                    statement.bindLong(7, entry.srcPort.toLong())
+                    statement.bindLong(8, if (entry.blocked) 1L else 0L)
+                    statement.bindLong(9, entry.hits.toLong())
+                    if (entry.domain != null) statement.bindString(10, entry.domain) else statement.bindNull(10)
+                    ids.add(statement.executeInsert())
+                }
             }
             db.setTransactionSuccessful()
         } finally {
@@ -56,18 +78,19 @@ class ConnLogDao private constructor(context: Context) {
     fun trimToMaxRows(max: Int): Int {
         if (max <= 0) return 0
         val db = helper.writableDatabase
-        db.execSQL(
+        return db.compileStatement(
             """
             DELETE FROM ${ConnLogDbHelper.TABLE}
-            WHERE ${ConnLogDbHelper.COL_ID} NOT IN (
+            WHERE ${ConnLogDbHelper.COL_ID} < (
                 SELECT ${ConnLogDbHelper.COL_ID} FROM ${ConnLogDbHelper.TABLE}
                 ORDER BY ${ConnLogDbHelper.COL_ID} DESC
-                LIMIT ?
+                LIMIT 1 OFFSET ?
             )
-            """.trimIndent(),
-            arrayOf(max)
-        )
-        return 0
+            """.trimIndent()
+        ).use { statement ->
+            statement.bindLong(1, (max - 1).toLong())
+            statement.executeUpdateDelete()
+        }
     }
 
     fun deleteAll() {

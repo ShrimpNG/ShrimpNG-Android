@@ -17,6 +17,7 @@ class ConnLogDbHelper private constructor(context: Context) :
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.enableWriteAheadLogging()
+        db.rawQuery("PRAGMA busy_timeout = 3000", null).use { it.moveToFirst() }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
