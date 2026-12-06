@@ -245,7 +245,7 @@ class CoreVpnService : VpnService(), ServiceControl {
 //    }
 
     override fun onDestroy() {
-        unregisterReceiver(appChanges)
+        runCatching { unregisterReceiver(appChanges) }
         super.onDestroy()
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service destroyed")
 
@@ -253,6 +253,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         // going through stopAllService() (e.g. when killed unexpectedly). isRunning is
         // set to false at the start of stopAllService(), so this guard prevents a double-close.
         if (isRunning) {
+            stopAllService(isForced = false)
             closeInterfaces()
             LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed in onDestroy")
         }
