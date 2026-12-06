@@ -114,9 +114,6 @@ func NewCoreController(s CoreCallbackHandler) *CoreController {
 // Thread-safe method that configures and runs the Xray core with the provided configuration
 // Returns immediately if the core is already running
 func (x *CoreController) StartLoop(configContent string, tunFd int32) (err error) {
-	// Set TUN fd key, 0 means do not use TUN
-	setEnvVariable(tunFdKey, strconv.Itoa(int(tunFd)))
-
 	x.coreMutex.Lock()
 	defer x.coreMutex.Unlock()
 
@@ -124,6 +121,9 @@ func (x *CoreController) StartLoop(configContent string, tunFd int32) (err error
 		log.Println("Core is already running")
 		return nil
 	}
+
+	// Set TUN fd key, 0 means do not use TUN
+	setEnvVariable(tunFdKey, strconv.Itoa(int(tunFd)))
 
 	return x.doStartLoop(configContent)
 }
@@ -145,10 +145,13 @@ func (x *CoreController) StopLoop() error {
 // Returns the accumulated traffic value and resets the counter to zero
 // Returns 0 if the stats manager is not initialized or the counter doesn't exist
 func (x *CoreController) QueryStats(tag string, direct string) int64 {
-	if x.statsManager == nil {
+	x.coreMutex.Lock()
+	sm := x.statsManager
+	x.coreMutex.Unlock()
+	if sm == nil {
 		return 0
 	}
-	counter := x.statsManager.GetCounter(fmt.Sprintf("outbound>>>%s>>>traffic>>>%s", tag, direct))
+	counter := sm.GetCounter(fmt.Sprintf("outbound>>>%s>>>traffic>>>%s", tag, direct))
 	if counter == nil {
 		return 0
 	}
@@ -159,13 +162,16 @@ func (x *CoreController) QueryStats(tag string, direct string) int64 {
 // Returns a single-line text in format: tag,direction,value;tag,direction,value;
 // Returns an empty string if the stats manager is not initialized or no counters exist.
 func (x *CoreController) QueryAllOutboundTrafficStats() string {
-	if x.statsManager == nil {
+	x.coreMutex.Lock()
+	sm := x.statsManager
+	x.coreMutex.Unlock()
+	if sm == nil {
 		return ""
 	}
 
 	var b strings.Builder
 
-	x.statsManager.VisitCounters(func(name string, counter corestats.Counter) bool {
+	sm.VisitCounters(func(name string, counter corestats.Counter) bool {
 		parts := strings.Split(name, ">>>")
 		if len(parts) != 4 || parts[0] != "outbound" || parts[2] != "traffic" {
 			return true
@@ -196,7 +202,11 @@ func (x *CoreController) MeasureDelay(url string) (int64, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 
-	return measureInstDelay(ctx, x.coreInstance, url)
+	x.coreMutex.Lock()
+	inst := x.coreInstance
+	x.coreMutex.Unlock()
+
+	return measureInstDelay(ctx, inst, url)
 }
 
 // MeasureOutboundDelay measures the outbound delay for a given configuration and URL
@@ -227,7 +237,9 @@ func MeasureOutboundDelay(ConfigureFileContent string, url string) (int64, error
 		return -1, fmt.Errorf("startup failed: %w", err)
 	}
 	defer inst.Close()
-	return measureInstDelay(context.Background(), inst, url)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	return measureInstDelay(ctx, inst, url)
 }
 
 // CheckVersionX returns the library and Xray versions
@@ -266,12 +278,16 @@ func (x *CoreController) doStartLoop(configContent string) error {
 	if err != nil {
 		return fmt.Errorf("core init failed: %w", err)
 	}
-	x.statsManager = x.coreInstance.GetFeature(corestats.ManagerType()).(corestats.Manager)
+	if f := x.coreInstance.GetFeature(corestats.ManagerType()); f != nil {
+		x.statsManager, _ = f.(corestats.Manager)
+	} else {
+		x.statsManager = nil
+	}
 
 	log.Println("starting core...")
 	x.IsRunning = true
 	if err := x.coreInstance.Start(); err != nil {
-		x.IsRunning = false
+		x.doShutdown()
 		return fmt.Errorf("startup failed: %w", err)
 	}
 
@@ -299,6 +315,7 @@ func measureInstDelay(ctx context.Context, inst *core.Instance, url string) (int
 			return core.Dial(ctx, inst, dest)
 		},
 	}
+	defer tr.CloseIdleConnections()
 
 	client := &http.Client{
 		Transport: tr,
@@ -339,21 +356,19 @@ func measureInstDelay(ctx context.Context, inst *core.Instance, url string) (int
 			continue
 		}
 
-		// Ensure response body is closed
-		defer func(resp *http.Response) {
-			if resp != nil && resp.Body != nil {
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+			if resp.Body != nil {
 				resp.Body.Close()
 			}
-		}(resp)
-
-		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
 			lastErr = fmt.Errorf("invalid status: %s", resp.Status)
 			continue
 		}
 
 		// Handle possible errors when reading response body
-		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-			lastErr = fmt.Errorf("failed to read response body: %w", err)
+		_, readErr := io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = fmt.Errorf("failed to read response body: %w", readErr)
 			continue
 		}
 

@@ -89,7 +89,10 @@ object MmkvManager {
             mainStorage.checkContentChangedByOuterProcess()
             profileFullStorage.checkContentChangedByOuterProcess()
             serverRawStorage.checkContentChangedByOuterProcess()
+            serverAffStorage.checkContentChangedByOuterProcess()
             subStorage.checkContentChangedByOuterProcess()
+            assetStorage.checkContentChangedByOuterProcess()
+            settingsStorage.checkContentChangedByOuterProcess()
         }
     }
 
@@ -238,6 +241,7 @@ object MmkvManager {
         }
         profileFullStorage.remove(guid)
         serverAffStorage.remove(guid)
+        serverRawStorage.remove(guid)
     }
 
     /**
@@ -256,6 +260,7 @@ object MmkvManager {
             }
             profileFullStorage.remove(guid)
             serverAffStorage.remove(guid)
+            serverRawStorage.remove(guid)
         }
 
         serverList.clear()
@@ -315,10 +320,12 @@ object MmkvManager {
      */
     fun removeAllServer(): Int {
         val count = profileFullStorage.allKeys()?.count() ?: 0
+        clearSelectServer()
         profileFullStorage.clearAll()
         serverAffStorage.clearAll()
         serverRawStorage.clearAll()
 
+        encodeServerList(mutableListOf(), DEFAULT_SUBSCRIPTION_ID)
         decodeSubscriptions().forEach { sub ->
             encodeServerList(mutableListOf(), sub.guid)
         }

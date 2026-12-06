@@ -74,15 +74,23 @@ static int send_fd(const char *socket_name, int fd) {
 
     char byte = 'T';
     struct iovec iov = {&byte, 1};
-    char control[CMSG_SPACE(sizeof(int))];
-    memset(control, 0, sizeof control);
+    union {
+        char buf[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr align;
+    } control;
+    memset(&control, 0, sizeof control);
     struct msghdr msg;
     memset(&msg, 0, sizeof msg);
     msg.msg_iov = &iov;
     msg.msg_iovlen = 1;
-    msg.msg_control = control;
-    msg.msg_controllen = sizeof control;
+    msg.msg_control = control.buf;
+    msg.msg_controllen = sizeof control.buf;
     struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+    if (!c) {
+        fprintf(stderr, "shrimptun: CMSG_FIRSTHDR failed\n");
+        close(s);
+        return -1;
+    }
     c->cmsg_level = SOL_SOCKET;
     c->cmsg_type = SCM_RIGHTS;
     c->cmsg_len = CMSG_LEN(sizeof(int));
