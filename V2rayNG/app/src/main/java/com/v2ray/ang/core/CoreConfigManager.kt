@@ -29,6 +29,35 @@ import com.v2ray.ang.util.PackageUidResolver
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.util.WifiSsidUtil
 
+internal fun applySpeedStatsPolicy(v2rayConfig: V2rayConfig, speedEnabled: Boolean) {
+    val existingPolicy = v2rayConfig.policy
+    if (existingPolicy != null) {
+        val templateLevel = existingPolicy.levels["8"] ?: V2rayConfig.PolicyBean.LevelBean(
+            handshake = 4,
+            connIdle = 300,
+            uplinkOnly = 1,
+            downlinkOnly = 1,
+        )
+        val levels = existingPolicy.levels.toMutableMap()
+        if (!levels.containsKey("0")) {
+            levels["0"] = templateLevel.copy(
+                statsUserUplink = if (speedEnabled) templateLevel.statsUserUplink else null,
+                statsUserDownlink = if (speedEnabled) templateLevel.statsUserDownlink else null,
+            )
+        }
+        if (!speedEnabled) {
+            levels.replaceAll { _, level ->
+                level.copy(statsUserUplink = null, statsUserDownlink = null)
+            }
+            existingPolicy.system = null
+        }
+        existingPolicy.levels = levels
+    }
+    if (!speedEnabled) {
+        v2rayConfig.stats = null
+    }
+}
+
 object CoreConfigManager {
     private var initConfigCache: String? = null
     private var initConfigCacheWithTun: String? = null
@@ -849,10 +878,10 @@ object CoreConfigManager {
      * Remove speed-test runtime sections when the feature is disabled.
      */
     private fun applySpeedDisabled(v2rayConfig: V2rayConfig) {
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) != true) {
-            v2rayConfig.stats = null
-            v2rayConfig.policy = null
-        }
+        applySpeedStatsPolicy(
+            v2rayConfig,
+            speedEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) == true,
+        )
     }
 
     /*
