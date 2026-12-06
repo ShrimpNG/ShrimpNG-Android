@@ -389,10 +389,8 @@ fn make_failing(env: &mut JNIEnv, service: &JObject) -> Result<rv_core::engine::
     Ok(Arc::new(move || call_service(&vm, &svc, "onServerFailing", "()V", &[])))
 }
 
-fn make_keepalive(env: &mut JNIEnv, service: &JObject) -> Result<Arc<dyn Fn(bool) + Send + Sync>, String> {
-    let vm = env.get_java_vm().map_err(|e| e.to_string())?;
-    let svc = env.new_global_ref(service).map_err(|e| e.to_string())?;
-    Ok(Arc::new(move |on| call_service(&vm, &svc, "onKeepAlive", "(Z)V", &[on.into()])))
+fn make_keepalive(_env: &mut JNIEnv, _service: &JObject) -> Result<Arc<dyn Fn(bool) + Send + Sync>, String> {
+    Ok(Arc::new(|_| {}))
 }
 
 fn make_owner(env: &mut JNIEnv, service: &JObject) -> Result<rv_core::engine::Owner, String> {

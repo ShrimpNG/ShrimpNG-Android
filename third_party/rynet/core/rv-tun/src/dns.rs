@@ -91,7 +91,13 @@ impl Cache {
         if self.map.len() >= CACHE_MAX {
             self.map.retain(|_, (_, _, until)| *until > now);
             if self.map.len() >= CACHE_MAX {
-                self.map.clear();
+                let evict = (CACHE_MAX / 4).max(1);
+                let mut by_age: Vec<(Vec<u8>, tokio::time::Instant)> =
+                    self.map.iter().map(|(k, (_, at, _))| (k.clone(), *at)).collect();
+                by_age.sort_unstable_by_key(|(_, at)| *at);
+                for (k, _) in by_age.into_iter().take(evict) {
+                    self.map.remove(&k);
+                }
             }
         }
         self.map.insert(key, (reply.to_vec(), now, now + ttl));
