@@ -88,6 +88,7 @@ class TaskerActivity : BaseActivity() {
 
         intent.putExtra(AppConfig.TASKER_EXTRA_BUNDLE, extraBundle)
         intent.putExtra(AppConfig.TASKER_EXTRA_STRING_BLURB, blurb)
+        MmkvManager.encodeSettings(AppConfig.PREF_TASKER_ENABLED, true)
         setResult(RESULT_OK, intent)
         finish()
     }

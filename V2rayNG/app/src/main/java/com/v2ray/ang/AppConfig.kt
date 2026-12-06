@@ -232,6 +232,7 @@ object AppConfig {
     const val FIREWALL_LOG_DEFAULT_MAX_ROWS = 50_000
     const val PREF_DECOY_ENABLED = "pref_decoy_enabled"
     const val PREF_DECOY_EXPRESSION = "pref_decoy_expression"
+    const val PREF_TASKER_ENABLED = "pref_tasker_enabled"
 
     /** Cache keys. */
     const val CACHE_SUBSCRIPTION_ID = "cache_subscription_id"
