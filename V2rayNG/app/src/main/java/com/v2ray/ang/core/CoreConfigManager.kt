@@ -176,14 +176,18 @@ object CoreConfigManager {
             enableOutboundTrafficStats(json)
         }
 
-        // Injected first of the three, because each of the prepends below lands ahead of it and
-        // first match wins. That reproduces the precedence configureRouting() gives typed
-        // profiles: trusted Wi-Fi over the firewall, the firewall over the user's own rules.
+        // Injected in reverse precedence order because each prepend lands at index 0 (first match
+        // wins): user rules first, then trusted Wi-Fi, then firewall on top — matching
+        // configureRouting() (firewall > trusted Wi-Fi > user rules > provider rules).
         if (hasUserRoutingRules) {
             CoreRawRoutingBuilder.injectInto(json, context, configContext.tunnel.processForm)
         }
 
-        // Prepended before the trusted-Wi-Fi override so a blocked app is blocked either way.
+        if (onTrustedWifi) {
+            applyTrustedWifiOverride(json)
+        }
+
+        // Prepended after trusted Wi-Fi so a blocked app stays blocked even on a trusted SSID.
         // In VPN mode the firewall requires the Xray tun backend, so configContext.tunnel.nativeInbound is true here; in
         // root mode it works without one (RootFirewall), which the early return above allows for.
         if (firewall) {
@@ -193,10 +197,6 @@ object CoreConfigManager {
                 // which may sniff nothing at all.
                 CoreRawRoutingBuilder.ensureRoutingSniffing(json)
             }
-        }
-
-        if (onTrustedWifi) {
-            applyTrustedWifiOverride(json)
         }
 
         if (configContext.tunnel.nativeInbound) {
@@ -283,7 +283,7 @@ object CoreConfigManager {
      * subscription entries do) or use arbitrary DNS tags/fakedns setups that aren't safe to
      * rewrite generically for unknown third-party JSON shapes.
      */
-    private fun applyTrustedWifiOverride(json: JsonObject) {
+    internal fun applyTrustedWifiOverride(json: JsonObject) {
         val outboundsJson = json.get("outbounds")?.takeIf { it.isJsonArray }?.asJsonArray
             ?: JsonArray().also { json.add("outbounds", it) }
         val directTagExists = outboundsJson.any { elem ->
