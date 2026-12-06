@@ -171,6 +171,7 @@ object AppConfig {
     const val PREF_UPDATE_NOTIFIED = "pref_update_notified"
     /** Set by the VPN process while the core runs, cleared on a stop; survives the process being killed. */
     const val PREF_CORE_ACTIVE = "pref_core_active"
+    const val PREF_XUDP_BASE_KEY = "pref_xudp_base_key"
     const val PREF_GEO_FILES_SOURCES = "pref_geo_files_sources"
     const val PREF_GEO_AUTO_UPDATE = "pref_geo_auto_update"
     const val PREF_GEO_LAST_UPDATE = "pref_geo_last_update"

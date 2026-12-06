@@ -507,7 +507,7 @@ object AppUpdateManager {
 
     /** The manifest and APK through the running core first (where our site is blocked), then directly. */
     private fun <T> viaProxyThenDirect(block: (port: Int) -> T): T {
-        val ports = if (wasConnected()) listOf(SettingsManager.getHttpPort(), 0) else listOf(0)
+        val ports = if (wasConnected()) listOf(SettingsManager.getHttpPort(), 0).distinct() else listOf(0)
         var last: Exception? = null
         for (port in ports) {
             try {

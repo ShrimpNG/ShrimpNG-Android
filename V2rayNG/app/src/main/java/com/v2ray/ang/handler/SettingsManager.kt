@@ -451,11 +451,27 @@ object SettingsManager {
     }
 
     /**
-     * Get the HTTP port.
-     * @return The HTTP port.
+     * Get Xray's dedicated local HTTP inbound port (`socksPort + 1`).
      */
-    fun getHttpPort(): Int {
-        return getSocksPort() + if (Utils.isXray()) 0 else 1
+    fun getXrayHttpPort(): Int = getSocksPort() + 1
+
+    /**
+     * Get the active local HTTP proxy port for app HTTP clients, or `0` when the active core
+     * has no local HTTP listener (e.g. ryNet in VPN/root mode).
+     */
+    fun getHttpPort(): Int = resolveHttpPort(
+        socksPort = getSocksPort(),
+        runningEnginePref = MmkvManager.decodeSettingsString(AppConfig.PREF_CORE_ENGINE_RUNNING),
+        isProxyOnly = !isRootMode() && !isVpnMode(),
+    )
+
+    internal fun resolveHttpPort(socksPort: Int, runningEnginePref: String?, isProxyOnly: Boolean): Int {
+        val engine = runningEnginePref?.substringBefore(':')?.takeIf { it.isNotBlank() }
+        return when {
+            engine == AppConfig.CORE_ENGINE_RYNET && isProxyOnly -> socksPort
+            engine == AppConfig.CORE_ENGINE_RYNET -> 0
+            else -> socksPort + 1
+        }
     }
 
     private fun IsDynamicSocksPort(): Boolean {

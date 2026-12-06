@@ -601,7 +601,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             builder.setMetered(resolveVpnMetered(MmkvManager.decodeSettingsBool(AppConfig.PREF_VPN_METERED, false)))
             // ryNet keeps no local HTTP port to point the system proxy at.
             if (MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY) && !usesRynet()) {
-                builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOOPBACK, SettingsManager.getHttpPort()))
+                builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOOPBACK, SettingsManager.getXrayHttpPort()))
             }
         }
     }

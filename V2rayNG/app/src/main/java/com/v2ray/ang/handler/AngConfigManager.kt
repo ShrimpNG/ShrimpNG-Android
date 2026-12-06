@@ -649,27 +649,29 @@ object AngConfigManager {
                 var notModified = false
                 var fetchedUrl: String? = null
                 var route = "proxy"
-                try {
-                    val httpPort = SettingsManager.getHttpPort()
-                    val fetchResult = HttpUtil.fetchSubscriptionPreferringJson(
-                        UrlContentRequest(
-                            url = url,
-                            userAgent = userAgent,
-                            timeout = 15000,
-                            httpPort = httpPort,
-                            proxyUsername = proxyUsername,
-                            proxyPassword = proxyPassword,
-                            ifNoneMatch = ifNoneMatch,
-                            ifModifiedSince = ifModifiedSince,
-                            sendHwid = it.subscription.sendHwid,
+                val httpPort = SettingsManager.getHttpPort()
+                if (httpPort > 0) {
+                    try {
+                        val fetchResult = HttpUtil.fetchSubscriptionPreferringJson(
+                            UrlContentRequest(
+                                url = url,
+                                userAgent = userAgent,
+                                timeout = 15000,
+                                httpPort = httpPort,
+                                proxyUsername = proxyUsername,
+                                proxyPassword = proxyPassword,
+                                ifNoneMatch = ifNoneMatch,
+                                ifModifiedSince = ifModifiedSince,
+                                sendHwid = it.subscription.sendHwid,
+                            )
                         )
-                    )
-                    configText = fetchResult.body
-                    responseHeaders = fetchResult.headers
-                    notModified = fetchResult.notModified
-                    fetchedUrl = fetchResult.finalUrl
-                } catch (e: Exception) {
-                    LogUtil.e(AppConfig.ANG_PACKAGE, "Update subscription: proxy not ready or other error", e)
+                        configText = fetchResult.body
+                        responseHeaders = fetchResult.headers
+                        notModified = fetchResult.notModified
+                        fetchedUrl = fetchResult.finalUrl
+                    } catch (e: Exception) {
+                        LogUtil.e(AppConfig.ANG_PACKAGE, "Update subscription: proxy not ready or other error", e)
+                    }
                 }
                 if (!notModified && configText.isEmpty()) {
                     route = "direct"

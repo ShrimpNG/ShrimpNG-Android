@@ -16,6 +16,7 @@ import android.util.Base64
 import android.util.Patterns
 import android.webkit.URLUtil
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.handler.MmkvManager
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.v2ray.ang.AppConfig
@@ -27,12 +28,16 @@ import java.net.ServerSocket
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
+import java.util.Base64 as JavaBase64
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
 object Utils {
+
+    private val xudpKeyLock = Any()
 
     private val IPV4_REGEX =
         Regex("^([01]?[0-9]?[0-9]|2[0-4][0-9]|25[0-5])\\.([01]?[0-9]?[0-9]|2[0-4][0-9]|25[0-5])\\.([01]?[0-9]?[0-9]|2[0-4][0-9]|25[0-5])\\.([01]?[0-9]?[0-9]|2[0-4][0-9]|25[0-5])$")
@@ -495,18 +500,27 @@ object Utils {
         }
     }
 
+    internal fun generateXudpBaseKey(): String {
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        return JavaBase64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
     /**
-     * Get the device ID for XUDP base key.
+     * Get the persisted per-install key for XUDP base key.
      *
-     * @return The device ID for XUDP base key.
+     * @return The XUDP base key.
      */
     fun getDeviceIdForXUDPBaseKey(): String {
-        return try {
-            val androidId = Settings.Secure.ANDROID_ID.toByteArray(Charsets.UTF_8)
-            Base64.encodeToString(androidId.copyOf(32), Base64.NO_PADDING.or(Base64.URL_SAFE))
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to generate device ID", e)
-            ""
+        return synchronized(xudpKeyLock) {
+            try {
+                MmkvManager.decodeSettingsString(AppConfig.PREF_XUDP_BASE_KEY)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: generateXudpBaseKey().also { MmkvManager.encodeSettings(AppConfig.PREF_XUDP_BASE_KEY, it) }
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Failed to generate XUDP base key", e)
+                runCatching { generateXudpBaseKey() }.getOrDefault("")
+            }
         }
     }
 
