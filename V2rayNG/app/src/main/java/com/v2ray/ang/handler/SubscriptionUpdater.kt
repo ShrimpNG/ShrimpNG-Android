@@ -132,11 +132,7 @@ object SubscriptionUpdater {
             // Below WorkManager's periodic floor the schedule has to be a chain of one-time
             // requests, each enqueued by the worker after it has run (see UpdateTask.doWork).
             val request = OneTimeWorkRequestBuilder<UpdateTask>()
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build()
-                )
+                .setConstraints(backgroundUpdateConstraints())
                 .setInputData(workDataOf(KEY_SUB_ID to subId))
                 .setInitialDelay(if (afterRun) intervalMillis else initialDelayMillis, TimeUnit.MILLISECONDS)
                 .addTag(AppConfig.SUBSCRIPTION_UPDATE_TASK_NAME)
@@ -154,11 +150,7 @@ object SubscriptionUpdater {
         }
 
         val request = PeriodicWorkRequestBuilder<UpdateTask>(intervalMinutes, TimeUnit.MINUTES)
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build()
-            )
+            .setConstraints(backgroundUpdateConstraints())
             .setInputData(workDataOf(KEY_SUB_ID to subId))
             .setInitialDelay(initialDelayMillis, TimeUnit.MILLISECONDS)
             .addTag(AppConfig.SUBSCRIPTION_UPDATE_TASK_NAME)
@@ -176,6 +168,12 @@ object SubscriptionUpdater {
                     "initialDelay=${initialDelayMillis / 1000}s policy=$existingWorkPolicy"
         )
     }
+
+    internal fun backgroundUpdateConstraints(): Constraints =
+        Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
 
     // -------------------------------------------------------------------------
     // Worker

@@ -383,9 +383,15 @@ object GeoAssetUpdater {
         }
     }
 
+    internal fun periodicConstraints(): Constraints =
+        Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+
     /**
-     * Keeps the daily refresh in line with the setting. KEEP: calling this on every app start
-     * must not push the next run back by a day each time.
+     * Keeps the daily refresh in line with the setting. UPDATE applies updated constraints
+     * while preserving the existing periodic schedule.
      */
     fun schedule(context: Context) {
         val workManager = RemoteWorkManager.getInstance(context)
@@ -394,16 +400,12 @@ object GeoAssetUpdater {
             return
         }
         val request = PeriodicWorkRequestBuilder<UpdateTask>(1, TimeUnit.DAYS)
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build()
-            )
+            .setConstraints(periodicConstraints())
             .addTag(AppConfig.GEO_ASSET_UPDATE_TASK)
             .build()
         workManager.enqueueUniquePeriodicWork(
             AppConfig.GEO_ASSET_UPDATE_TASK,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             request,
         )
     }

@@ -49,7 +49,9 @@ object SettingsManager {
         migrateServerListToSubscriptions()
         migrateHysteria2PinSHA256()
         // One-shot MMKV → SQLite firewall policy migration (idempotent).
-        com.v2ray.ang.data.firewall.FirewallPolicyStore.get(context)
+        if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_FIREWALL_POLICY_MIGRATED, false)) {
+            com.v2ray.ang.data.firewall.FirewallPolicyStore.get(context)
+        }
         // Earlier builds silently enabled logging with the firewall. Move everyone to explicit
         // opt-in once; after this marker the user's switch choice is preserved.
         if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_FIREWALL_LOG_OPT_IN_MIGRATED, false)) {

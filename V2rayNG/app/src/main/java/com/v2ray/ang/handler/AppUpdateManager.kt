@@ -429,7 +429,13 @@ object AppUpdateManager {
     // Background
     // ---------------------------------------------------------------------------------------------
 
-    /** The daily check, in line with the setting. KEEP, as every app start calls this. */
+    internal fun periodicCheckConstraints(): Constraints =
+        Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+
+    /** The daily check, in line with the setting. UPDATE keeps the schedule while applying constraints. */
     fun schedule(context: Context) {
         val workManager = RemoteWorkManager.getInstance(context)
         if (!isSupported() || !isAutoCheck()) {
@@ -437,10 +443,10 @@ object AppUpdateManager {
             return
         }
         val request = PeriodicWorkRequestBuilder<CheckTask>(1, TimeUnit.DAYS)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setConstraints(periodicCheckConstraints())
             .addTag(AppConfig.APP_UPDATE_TASK)
             .build()
-        workManager.enqueueUniquePeriodicWork(AppConfig.APP_UPDATE_TASK, ExistingPeriodicWorkPolicy.KEEP, request)
+        workManager.enqueueUniquePeriodicWork(AppConfig.APP_UPDATE_TASK, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
     /** A silent install while the phone is in use would cut the connection under the user. */
