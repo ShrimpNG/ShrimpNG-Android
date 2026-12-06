@@ -15,6 +15,7 @@ fn app_dns_query_cannot_forge_fake_dns_journal() {
     if let Some(question) = rv_core::dns::question(&q) {
         rv_core::dns::fake::ip_for(&question.name);
     }
+    rv_core::dns::fake::flush();
 
     let journal = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_dir_all(&dir).ok();

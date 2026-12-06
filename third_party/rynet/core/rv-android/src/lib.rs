@@ -842,6 +842,7 @@ pub extern "system" fn Java_dev_yzewe_rynet_core_Native_stop(_env: JNIEnv, _cls:
         t.dns,
     );
     journal::flush();
+    rv_core::dns::fake::flush();
 }
 
 #[derive(Clone, Copy, Default)]
@@ -909,6 +910,7 @@ fn set_system_dns(to: &rv_core::engine::SystemDns, list: &serde_json::Value) {
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yzewe_rynet_core_Native_flushLog(_env: JNIEnv, _cls: JClass) {
     journal::flush();
+    rv_core::dns::fake::flush();
 }
 
 #[unsafe(no_mangle)]
