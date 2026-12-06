@@ -1,6 +1,7 @@
 package com.v2ray.ang.handler
 
 import android.content.Context
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -18,17 +19,24 @@ import java.util.concurrent.TimeUnit
  */
 object ConnectionLogMaintenance {
 
+    internal fun maintenanceConstraints(): Constraints =
+        Constraints.Builder()
+            .setRequiresBatteryNotLow(true)
+            .setRequiresDeviceIdle(true)
+            .build()
+
     fun schedule(context: Context) {
         if (!FirewallManager.isLogEnabled()) {
             cancel(context)
             return
         }
         val request = PeriodicWorkRequestBuilder<CleanupTask>(1, TimeUnit.DAYS)
+            .setConstraints(maintenanceConstraints())
             .addTag(AppConfig.FIREWALL_LOG_MAINTENANCE_TASK)
             .build()
         RemoteWorkManager.getInstance(context).enqueueUniquePeriodicWork(
             AppConfig.FIREWALL_LOG_MAINTENANCE_TASK,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             request,
         )
         LogUtil.i(AppConfig.TAG, "ConnectionLogMaintenance: scheduled")

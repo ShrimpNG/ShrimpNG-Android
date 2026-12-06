@@ -13,6 +13,22 @@ import com.v2ray.ang.handler.GeoAssetUpdater
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.ThemeManager
 
+internal data class ProcessInitScope(
+    val installThemeAndNightMode: Boolean,
+    val installDecoyAutoLock: Boolean,
+    val installUiExtrasAndSchedulers: Boolean,
+)
+
+internal fun processInitScope(processName: String, packageName: String): ProcessInitScope {
+    val isUi = processName == packageName
+    val isBg = processName == "$packageName:bg"
+    return ProcessInitScope(
+        installThemeAndNightMode = !isBg,
+        installDecoyAutoLock = isUi,
+        installUiExtrasAndSchedulers = isUi,
+    )
+}
+
 class AngApplication : MultiDexApplication() {
     companion object {
         lateinit var application: AngApplication
@@ -37,8 +53,12 @@ class AngApplication : MultiDexApplication() {
     override fun onCreate() {
         super.onCreate()
 
+        val scope = processInitScope(currentProcessName(), packageName)
+
         // Palette-aware stand-in for DynamicColors.applyToActivitiesIfAvailable (see ThemeManager).
-        ThemeManager.install(this)
+        if (scope.installThemeAndNightMode) {
+            ThemeManager.install(this)
+        }
 
         MMKV.initialize(this)
 
@@ -47,13 +67,17 @@ class AngApplication : MultiDexApplication() {
 
         // Ensure critical preference defaults are present in MMKV early
         SettingsManager.initApp(this)
-        SettingsManager.setNightMode()
+        if (scope.installThemeAndNightMode) {
+            SettingsManager.setNightMode()
+        }
 
         // Re-raises the disguise once the app has been in the background long enough.
-        DecoyAutoLock.install(this)
+        if (scope.installDecoyAutoLock) {
+            DecoyAutoLock.install(this)
+        }
 
         // Once, from the UI process: the daemon and :bg processes run this onCreate too.
-        if (currentProcessName() == packageName) {
+        if (scope.installUiExtrasAndSchedulers) {
             // Only UI text views need EmojiCompat; widgets render from the shared image assets.
             EmojiStyle.install(this)
             GeoAssetUpdater.schedule(this)
