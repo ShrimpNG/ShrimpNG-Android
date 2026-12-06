@@ -671,7 +671,9 @@ object CoreServiceManager {
      * Go side format: tag,direction,value;tag,direction,value;
      */
     fun queryAllOutboundTrafficStats(): List<OutboundTrafficStat> {
-        val payload = if (RynetCore.isRunning) RynetCore.queryTraffic() else coreController.queryAllOutboundTrafficStats()
+        if (RynetCore.isRunning) return RynetCore.queryTrafficStats()
+        val payload = coreController.queryAllOutboundTrafficStats()
+        if (payload.isBlank()) return emptyList()
 
         val result = ArrayList<OutboundTrafficStat>()
 
