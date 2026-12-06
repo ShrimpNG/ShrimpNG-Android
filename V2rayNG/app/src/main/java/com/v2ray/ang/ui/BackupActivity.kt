@@ -55,7 +55,9 @@ class BackupActivity : HelperBaseActivity() {
         }
 
         binding.layoutShare.setOnClickListener {
-            val ret = backupConfigurationToCache()
+            val shareDir = backupShareDir()
+            shareDir.listFiles()?.forEach { it.delete() }
+            val ret = backupConfigurationToCache(shareDir)
             if (ret.first) {
                 startActivity(
                     Intent.createChooser(
@@ -91,44 +93,53 @@ class BackupActivity : HelperBaseActivity() {
         }
     }
 
+    private fun backupShareDir(): File = File(cacheDir, "backup_share").apply { mkdirs() }
+
     /**
      * Backup configuration to cache directory
      * Returns Pair<success, zipFilePath>
      */
-    private fun backupConfigurationToCache(): Pair<Boolean, String> {
+    private fun backupConfigurationToCache(outputDir: File = cacheDir): Pair<Boolean, String> {
         val dateFormatted = SimpleDateFormat(
             "yyyy-MM-dd-HH-mm-ss",
             Locale.getDefault()
         ).format(System.currentTimeMillis())
         val folderName = "${getString(R.string.app_name)}_${dateFormatted}"
-        val backupDir = this.cacheDir.absolutePath + "/$folderName"
-        val outputZipFilePath = "${this.cacheDir.absolutePath}/$folderName.zip"
+        val backupDir = File(cacheDir, folderName)
+        val outputZipFilePath = File(outputDir, "$folderName.zip").absolutePath
 
-        val count = MMKV.backupAllToDirectory(backupDir)
-        if (count <= 0) {
-            return Pair(false, "")
-        }
+        return try {
+            val count = MMKV.backupAllToDirectory(backupDir.absolutePath)
+            if (count <= 0) {
+                return Pair(false, "")
+            }
 
-        if (ZipUtil.zipFromFolder(backupDir, outputZipFilePath)) {
-            return Pair(true, outputZipFilePath)
-        } else {
-            return Pair(false, "")
+            if (ZipUtil.zipFromFolder(backupDir.absolutePath, outputZipFilePath)) {
+                Pair(true, outputZipFilePath)
+            } else {
+                Pair(false, "")
+            }
+        } finally {
+            runCatching { backupDir.deleteRecursively() }
         }
     }
 
     private fun restoreConfiguration(zipFile: File): Boolean {
-        val backupDir = this.cacheDir.absolutePath + "/${System.currentTimeMillis()}"
+        val backupDir = File(cacheDir, "${System.currentTimeMillis()}")
+        return try {
+            if (!ZipUtil.unzipToFolder(zipFile, backupDir.absolutePath)) {
+                return false
+            }
 
-        if (!ZipUtil.unzipToFolder(zipFile, backupDir)) {
-            return false
+            val count = MMKV.restoreAllFromDirectory(backupDir.absolutePath)
+            SettingsChangeManager.makeSetupGroupTab()
+            SettingsChangeManager.makeRestartService()
+
+            SettingsManager.initApp(this)
+            count > 0
+        } finally {
+            runCatching { backupDir.deleteRecursively() }
         }
-
-        val count = MMKV.restoreAllFromDirectory(backupDir)
-        SettingsChangeManager.makeSetupGroupTab()
-        SettingsChangeManager.makeRestartService()
-
-        SettingsManager.initApp(this)
-        return count > 0
     }
 
     private fun showFileChooser() {
@@ -136,9 +147,8 @@ class BackupActivity : HelperBaseActivity() {
             if (uri == null) {
                 return@launchFileChooser
             }
+            val targetFile = File(this.cacheDir.absolutePath, "${System.currentTimeMillis()}.zip")
             try {
-                val targetFile =
-                    File(this.cacheDir.absolutePath, "${System.currentTimeMillis()}.zip")
                 contentResolver.openInputStream(uri).use { input ->
                     targetFile.outputStream().use { fileOut ->
                         input?.copyTo(fileOut)
@@ -152,6 +162,8 @@ class BackupActivity : HelperBaseActivity() {
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "Error during file restore", e)
                 toastError(R.string.toast_failure)
+            } finally {
+                runCatching { targetFile.delete() }
             }
         }
     }

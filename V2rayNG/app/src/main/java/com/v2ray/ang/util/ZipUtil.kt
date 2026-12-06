@@ -13,6 +13,8 @@ import java.util.zip.ZipOutputStream
 
 object ZipUtil {
     private const val BUFFER_SIZE = 4096
+    internal const val MAX_UNZIP_ENTRIES = 1024
+    internal const val MAX_UNZIP_TOTAL_BYTES = 100L * 1024 * 1024
 
     /**
      * Zip the contents of a folder.
@@ -44,23 +46,20 @@ object ZipUtil {
                 return false
             }
 
-            val zos = ZipOutputStream(FileOutputStream(outputZipFilePath))
-
-            filesToCompress.forEach { file ->
-                val ze = ZipEntry(File(file).name)
-                zos.putNextEntry(ze)
-                val inputStream = FileInputStream(file)
-                while (true) {
-                    val len = inputStream.read(buffer)
-                    if (len <= 0) break
-                    zos.write(buffer, 0, len)
+            ZipOutputStream(FileOutputStream(outputZipFilePath)).use { zos ->
+                filesToCompress.forEach { file ->
+                    val ze = ZipEntry(File(file).name)
+                    zos.putNextEntry(ze)
+                    FileInputStream(file).use { inputStream ->
+                        while (true) {
+                            val len = inputStream.read(buffer)
+                            if (len <= 0) break
+                            zos.write(buffer, 0, len)
+                        }
+                    }
+                    zos.closeEntry()
                 }
-
-                inputStream.close()
             }
-
-            zos.closeEntry()
-            zos.close()
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to zip folder", e)
             return false
@@ -77,48 +76,73 @@ object ZipUtil {
      * @throws IOException If an I/O error occurs.
      */
     @Throws(IOException::class)
-    fun unzipToFolder(zipFile: File, destDirectory: String): Boolean {
-        File(destDirectory).run {
-            if (!exists()) {
-                mkdirs()
-            }
+    fun unzipToFolder(
+        zipFile: File,
+        destDirectory: String,
+        maxEntries: Int = MAX_UNZIP_ENTRIES,
+        maxTotalBytes: Long = MAX_UNZIP_TOTAL_BYTES,
+    ): Boolean {
+        val destDir = File(destDirectory).canonicalFile
+        if (!destDir.exists() && !destDir.mkdirs()) {
+            return false
         }
+        val destPrefix = destDir.path + File.separator
         try {
+            var entryCount = 0
+            var totalBytes = 0L
             ZipFile(zipFile).use { zip ->
-                zip.entries().asSequence().forEach { entry ->
-                    zip.getInputStream(entry).use { input ->
-                        val filePath = destDirectory + File.separator + entry.name
-                        if (!entry.isDirectory) {
-                            extractFile(input, filePath)
-                        } else {
-                            val dir = File(filePath)
-                            dir.mkdir()
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    entryCount++
+                    if (entryCount > maxEntries) {
+                        throw IOException("Too many zip entries")
+                    }
+                    val target = File(destDir, entry.name).canonicalFile
+                    if (target != destDir && !target.path.startsWith(destPrefix)) {
+                        throw SecurityException("Zip entry escapes target directory: ${entry.name}")
+                    }
+                    if (entry.isDirectory) {
+                        target.mkdirs()
+                    } else {
+                        val parent = target.parentFile
+                        if (parent == null || (parent != destDir && !parent.path.startsWith(destPrefix))) {
+                            throw SecurityException("Zip parent escapes target directory: ${entry.name}")
+                        }
+                        parent.mkdirs()
+                        zip.getInputStream(entry).use { input ->
+                            totalBytes = extractFile(input, target, totalBytes, maxTotalBytes)
                         }
                     }
                 }
             }
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to unzip file", e)
+            runCatching { destDir.deleteRecursively() }
             return false
         }
         return true
     }
 
-    /**
-     * Extract a file from an input stream.
-     *
-     * @param inputStream The input stream to read from.
-     * @param destFilePath The destination file path.
-     * @throws IOException If an I/O error occurs.
-     */
     @Throws(IOException::class)
-    private fun extractFile(inputStream: InputStream, destFilePath: String) {
-        val bos = BufferedOutputStream(FileOutputStream(destFilePath))
-        val bytesIn = ByteArray(BUFFER_SIZE)
-        var read: Int
-        while (inputStream.read(bytesIn).also { read = it } != -1) {
-            bos.write(bytesIn, 0, read)
+    private fun extractFile(
+        inputStream: InputStream,
+        destFile: File,
+        initialBytes: Long,
+        maxTotalBytes: Long,
+    ): Long {
+        var total = initialBytes
+        BufferedOutputStream(FileOutputStream(destFile)).use { bos ->
+            val bytesIn = ByteArray(BUFFER_SIZE)
+            var read: Int
+            while (inputStream.read(bytesIn).also { read = it } != -1) {
+                total += read
+                if (total > maxTotalBytes) {
+                    throw IOException("Zip exceeds max uncompressed size")
+                }
+                bos.write(bytesIn, 0, read)
+            }
         }
-        bos.close()
+        return total
     }
 }
