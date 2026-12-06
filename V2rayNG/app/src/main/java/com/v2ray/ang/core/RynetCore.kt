@@ -254,12 +254,21 @@ object RynetCore {
 
     /** The underlying network changed: the core drops its pooled connections and takes the new DNS. */
     fun networkChanged(context: Context, network: Network?) {
-        val h = handle
-        if (h == 0L) return
-        try {
-            Native.networkChanged(h, JSONArray(systemDns(context, network)).toString())
+        if (!isRunning) return
+        val dnsJson = try {
+            JSONArray(systemDns(context, network)).toString()
         } catch (t: Throwable) {
-            LogUtil.w(AppConfig.TAG, "ryNet: network change not delivered: ${t.message}")
+            LogUtil.w(AppConfig.TAG, "ryNet: system DNS lookup failed: ${t.message}")
+            return
+        }
+        synchronized(this) {
+            val h = handle
+            if (h == 0L) return
+            try {
+                Native.networkChanged(h, dnsJson)
+            } catch (t: Throwable) {
+                LogUtil.w(AppConfig.TAG, "ryNet: network change not delivered: ${t.message}")
+            }
         }
     }
 
