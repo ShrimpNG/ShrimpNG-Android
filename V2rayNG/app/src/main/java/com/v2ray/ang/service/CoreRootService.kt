@@ -51,6 +51,7 @@ class CoreRootService : RynetHostService(), ServiceControl {
     /** The core and the rules belong to this instance and have not been torn down yet. */
     @Volatile
     private var active = false
+    private var acceptingTun = false
 
     /** Guards [active] and [setupJob]: the start and stop run on the main thread, a reload on its own. */
     private val lock = Any()
@@ -61,8 +62,9 @@ class CoreRootService : RynetHostService(), ServiceControl {
 
     private fun usesRynet() = CoreServiceManager.activeEngine() == CoreEngine.Kind.RYNET
 
-    /** The fd of ryNet's tun, made on first use; -1 when the helper could not make one. */
+    /** The fd of ryNet's tun, made on first use; -1 when the helper could not make one or service is tearing down. */
     fun rynetTunFd(): Int = synchronized(lock) {
+        if (!acceptingTun) return -1
         rynetTun?.let { return it.fd }
         val tun = RootTun.open(this) ?: return -1
         rynetTun = tun
@@ -99,10 +101,12 @@ class CoreRootService : RynetHostService(), ServiceControl {
 
             // Start the in-process core first (this also posts the foreground notification),
             // then install the root routing off the main thread.
+            acceptingTun = true
             if (!CoreServiceManager.startCoreLoop(null)) {
                 LogUtil.e(AppConfig.TAG, "StartCore-Root: core failed to start")
                 // Rules left over from a run that died with them installed would cut the device
                 // off; nothing else of this start exists yet but what the failed start registered.
+                acceptingTun = false
                 RootProxyManager.stop(this)
                 RootFirewall.clear()
                 CoreServiceManager.stopCoreLoop()
@@ -146,6 +150,7 @@ class CoreRootService : RynetHostService(), ServiceControl {
         synchronized(lock) {
             if (!active) return
             active = false
+            acceptingTun = false
             // Wait for any in-flight async setup to finish before tearing down. The rules are
             // installed off the main thread and can take seconds (the setup script waits for the
             // tun to appear); if a stop arrives during that window, teardown would run first and

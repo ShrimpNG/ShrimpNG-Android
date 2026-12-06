@@ -146,6 +146,9 @@ object CoreServiceManager {
     private var stopJob: Job? = null
 
     @Volatile
+    private var fingerprintJob: Job? = null
+
+    @Volatile
     private var coreStartedAt = 0L
     private var processFinder: XrayProcessFinder? = null
     private var browserDialer: IDialerService? = null
@@ -364,7 +367,6 @@ object CoreServiceManager {
 
         if (config.insecure == true) {
             context.toastError(R.string.toast_allow_insecure_deprecated)
-            context.toastError(R.string.toast_allow_insecure_deprecated)
         }
 
         // Only the sharing warning is worth raising here. Announcing the *attempt* as well left
@@ -465,68 +467,73 @@ object CoreServiceManager {
         mFilter.addAction(Intent.ACTION_USER_PRESENT)
         ContextCompat.registerReceiver(service, mMsgReceive, mFilter, Utils.receiverFlags())
 
-        currentConfig = config
-        currentGuid = guid
-        var tunFd = vpnInterface?.fd ?: 0
-        val dialerAddr = browserDialerAddressFor(config)
-        if (planned.runsHev) {
-            tunFd = 0
-        }
-
-        NotificationManager.showNotification(currentConfig)
-        CoreNativeManager.reconcileBrowserDialer(dialerAddr)
-        if (!startRynetOrFallBack(service, guid, result.content, vpnInterface)) {
-            if (planned.engine == CoreEngine.Kind.RYNET) {
-                val fallback = XrayTunnel.plan(CoreEngine.Kind.XRAY)
-                val xray = CoreConfigManager.getV2rayConfigForCore(service, guid, fallback)
-                check(xray.status) { xray.errorMessage }
-                tunnel = fallback
-                val control = serviceControl?.get() ?: error("Core failed to start")
-                if (service is VpnService) tunFd = control.prepareCoreReload(true)
-                if (tunFd < 0) error("Core failed to start")
-                coreController.startLoop(xray.content, tunFd)
-                if (service is VpnService) control.onCoreReloaded(true)
-            } else {
-                coreController.startLoop(result.content, tunFd)
+        try {
+            currentConfig = config
+            currentGuid = guid
+            var tunFd = vpnInterface?.fd ?: 0
+            val dialerAddr = browserDialerAddressFor(config)
+            if (planned.runsHev) {
+                tunFd = 0
             }
-        }
 
-        if (!coreRunning()) {
-            error("Core failed to start")
-        }
+            NotificationManager.showNotification(currentConfig)
+            CoreNativeManager.reconcileBrowserDialer(dialerAddr)
+            if (!startRynetOrFallBack(service, guid, result.content, vpnInterface)) {
+                if (planned.engine == CoreEngine.Kind.RYNET) {
+                    val fallback = XrayTunnel.plan(CoreEngine.Kind.XRAY)
+                    val xray = CoreConfigManager.getV2rayConfigForCore(service, guid, fallback)
+                    check(xray.status) { xray.errorMessage }
+                    tunnel = fallback
+                    val control = serviceControl?.get() ?: error("Core failed to start")
+                    if (service is VpnService) tunFd = control.prepareCoreReload(true)
+                    if (tunFd < 0) error("Core failed to start")
+                    coreController.startLoop(xray.content, tunFd)
+                    if (service is VpnService) control.onCoreReloaded(true)
+                } else {
+                    coreController.startLoop(result.content, tunFd)
+                }
+            }
 
-        startBrowserDialer(service, config, dialerAddr)
+            if (!coreRunning()) {
+                error("Core failed to start")
+            }
 
-        // Before the UI hears of it: the settings' core line reads it on that message.
-        publishRunningCore()
-        publishWidgetSession(service, guid, config.remarks)
-        MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
-        // Raised here rather than in MainViewModel's receiver, which only exists while the app is
-        // on screen: connecting from the tile, the widget or a shortcut used to confirm nothing at
-        // all. Posted to the main looper because this runs on whichever thread brought the core up.
-        //
-        // Held back mid-search: a fingerprint search reconnects once per candidate, and announcing
-        // success at each attempt would flash the toast several times before anything works. The
-        // search raises it itself once it settles.
-        if (!FingerprintProbe.isSearching(config)) {
-            Handler(Looper.getMainLooper()).post { service.toast(R.string.toast_services_success) }
+            startBrowserDialer(service, config, dialerAddr)
+
+            // Before the UI hears of it: the settings' core line reads it on that message.
+            publishRunningCore()
+            publishWidgetSession(service, guid, config.remarks)
+            MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
+            // Raised here rather than in MainViewModel's receiver, which only exists while the app is
+            // on screen: connecting from the tile, the widget or a shortcut used to confirm nothing at
+            // all. Posted to the main looper because this runs on whichever thread brought the core up.
+            //
+            // Held back mid-search: a fingerprint search reconnects once per candidate, and announcing
+            // success at each attempt would flash the toast several times before anything works. The
+            // search raises it itself once it settles.
+            if (!FingerprintProbe.isSearching(config)) {
+                Handler(Looper.getMainLooper()).post { service.toast(R.string.toast_services_success) }
+            }
+            verifyFingerprintIfNeeded(service, guid, config)
+            coreStartedAt = SystemClock.elapsedRealtime()
+            screenOffElapsedMs = if (service.getSystemService(PowerManager::class.java)?.isInteractive == false) {
+                SystemClock.elapsedRealtime()
+            } else {
+                0L
+            }
+            watchdogConsecutiveFailures = 0
+            watchdogLastRestartElapsedMs = 0L
+            // What an in-app update reads to know a connection is up to bring back (AppUpdateManager).
+            MmkvManager.encodeSettings(AppConfig.PREF_CORE_ACTIVE, true)
+            ConnectionTimer.resetStarted()
+            NotificationManager.startSpeedNotification()
+            ConnectionLogRecorder.start(service)
+            SessionLogRecorder.start(service, guid, config, attemptStartedAt)
+            LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started successfully")
+        } catch (e: Exception) {
+            runCatching { service.unregisterReceiver(mMsgReceive) }
+            throw e
         }
-        verifyFingerprintIfNeeded(service, guid, config)
-        coreStartedAt = System.currentTimeMillis()
-        screenOffElapsedMs = if (service.getSystemService(PowerManager::class.java)?.isInteractive == false) {
-            SystemClock.elapsedRealtime()
-        } else {
-            0L
-        }
-        watchdogConsecutiveFailures = 0
-        watchdogLastRestartElapsedMs = 0L
-        // What an in-app update reads to know a connection is up to bring back (AppUpdateManager).
-        MmkvManager.encodeSettings(AppConfig.PREF_CORE_ACTIVE, true)
-        ConnectionTimer.resetStarted()
-        NotificationManager.startSpeedNotification()
-        ConnectionLogRecorder.start(service)
-        SessionLogRecorder.start(service, guid, config, attemptStartedAt)
-        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started successfully")
     }
 
     /** Tell the UI which core really runs (AppConfig.PREF_CORE_ENGINE_RUNNING). */
@@ -623,6 +630,8 @@ object CoreServiceManager {
 
         watchdogJob?.cancel()
         watchdogJob = null
+        fingerprintJob?.cancel()
+        fingerprintJob = null
         screenOffElapsedMs = 0L
         watchdogConsecutiveFailures = 0
         watchdogLastRestartElapsedMs = 0L
@@ -731,36 +740,42 @@ object CoreServiceManager {
         }
         if (!FingerprintProbe.appliesTo(profile, builtInFingerprint)) return
 
-        CoroutineScope(Dispatchers.IO).launch {
-            // Long enough for the core to have finished coming up; the probe would otherwise race
-            // the very startup it is meant to be judging.
-            delay(FINGERPRINT_PROBE_DELAY_MS)
-            if (coreRunning() == false) return@launch
+        val gen = stopGeneration
+        synchronized(this) {
+            fingerprintJob?.cancel()
+            fingerprintJob = CoroutineScope(Dispatchers.IO).launch {
+                // Long enough for the core to have finished coming up; the probe would otherwise race
+                // the very startup it is meant to be judging.
+                delay(FINGERPRINT_PROBE_DELAY_MS)
+                if (!shouldApplyFingerprintProbeResult(coreRunning(), gen, stopGeneration, guid, currentGuid)) return@launch
 
-            val reachable = runCatching {
-                measureDelay(SettingsManager.getDelayTestUrl())
-            }.getOrDefault(-1L) >= 0
+                val reachable = runCatching {
+                    measureDelay(SettingsManager.getDelayTestUrl())
+                }.getOrDefault(-1L) >= 0
 
-            if (reachable) {
-                val wasSearching = FingerprintProbe.isSearching(profile)
-                FingerprintProbe.succeeded(profile)
-                if (wasSearching) {
-                    Handler(Looper.getMainLooper()).post { service.toast(R.string.toast_services_success) }
+                if (!shouldApplyFingerprintProbeResult(coreRunning(), gen, stopGeneration, guid, currentGuid)) return@launch
+
+                if (reachable) {
+                    val wasSearching = FingerprintProbe.isSearching(profile)
+                    FingerprintProbe.succeeded(profile)
+                    if (wasSearching) {
+                        Handler(Looper.getMainLooper()).post { service.toast(R.string.toast_services_success) }
+                    }
+                    return@launch
                 }
-                return@launch
-            }
 
-            // A fingerprint can only be blamed when the network itself works. Without that check a
-            // start in a dead zone (a train between stations) walked through every candidate, each
-            // one a reconnect, and settled on whichever happened to be tried when signal returned.
-            if (!hasValidatedNetwork(service)) {
-                LogUtil.i(AppConfig.TAG, "Fingerprint search: no working network, not judging '${profile.remarks}'")
-                return@launch
-            }
+                // A fingerprint can only be blamed when the network itself works. Without that check a
+                // start in a dead zone (a train between stations) walked through every candidate, each
+                // one a reconnect, and settled on whichever happened to be tried when signal returned.
+                if (!hasValidatedNetwork(service)) {
+                    LogUtil.i(AppConfig.TAG, "Fingerprint search: no working network, not judging '${profile.remarks}'")
+                    return@launch
+                }
 
-            val next = FingerprintProbe.nextCandidate(profile, builtInFingerprint) ?: return@launch
-            FingerprintManager.setOverride(profile, next)
-            requestRestart("fingerprint search", refresh = false)
+                val next = FingerprintProbe.nextCandidate(profile, builtInFingerprint) ?: return@launch
+                FingerprintManager.setOverride(profile, next)
+                requestRestart("fingerprint search", refresh = false)
+            }
         }
     }
 
@@ -787,7 +802,7 @@ object CoreServiceManager {
         val profile = currentConfig ?: return
         // The search reconnects on its own and judges each attempt itself.
         if (FingerprintProbe.isSearching(profile)) return
-        if (System.currentTimeMillis() - coreStartedAt < WATCHDOG_GRACE_MS) return
+        if (isWithinWatchdogGrace(coreStartedAt, SystemClock.elapsedRealtime(), WATCHDOG_GRACE_MS)) return
 
         if (reason == "network changed") {
             watchdogConsecutiveFailures = 0
@@ -1082,7 +1097,7 @@ object CoreServiceManager {
         val serverChanged = guid != currentGuid
         currentGuid = guid
         currentConfig = config
-        coreStartedAt = System.currentTimeMillis()
+        coreStartedAt = SystemClock.elapsedRealtime()
         // On the main thread, like the start and the stop these pieces otherwise only meet there.
         mainHandler.post {
             if (generation != stopGeneration) return@post
@@ -1138,6 +1153,14 @@ object CoreServiceManager {
      *   swap began, or why the start failed.
      */
     private fun swapCore(content: String, tunFd: Int, dialerAddr: String, generation: Int, stopFirst: Boolean): String? {
+        if (generation != stopGeneration) return SWAP_ABORTED
+        var preResolvedService: Service? = null
+        var preResolvedRynetFd: Int? = null
+        if (engine == CoreEngine.Kind.RYNET) {
+            val service = serviceControl?.get()?.getService() ?: return "no service"
+            preResolvedService = service
+            preResolvedRynetFd = rynetTunFor(service, tunFd) ?: return "no tun for ryNet"
+        }
         synchronized(coreLock) {
             if (generation != stopGeneration) return SWAP_ABORTED
             if (stopFirst) {
@@ -1150,8 +1173,8 @@ object CoreServiceManager {
             return try {
                 CoreNativeManager.reconcileBrowserDialer(dialerAddr)
                 if (engine == CoreEngine.Kind.RYNET) {
-                    val service = serviceControl?.get()?.getService() ?: return "no service"
-                    val fd = rynetTunFor(service, tunFd) ?: return "no tun for ryNet"
+                    val service = preResolvedService ?: return "no service"
+                    val fd = preResolvedRynetFd ?: return "no tun for ryNet"
                     RynetCore.start(service, content, fd)
                     null
                 } else {
@@ -1182,8 +1205,8 @@ object CoreServiceManager {
             }
         }
         stopped.await(PENDING_STOP_WAIT_MS * 2, TimeUnit.MILLISECONDS)
-        val deadline = System.currentTimeMillis() + PENDING_STOP_WAIT_MS
-        while ((coreRunning() || stopJob?.isActive == true) && System.currentTimeMillis() < deadline) {
+        val deadline = SystemClock.elapsedRealtime() + PENDING_STOP_WAIT_MS
+        while ((coreRunning() || stopJob?.isActive == true) && SystemClock.elapsedRealtime() < deadline) {
             Thread.sleep(50)
         }
         // Probed here rather than on the main thread inside the start: the first su of this
@@ -1451,3 +1474,17 @@ internal fun shouldProbeOnScreenOn(
     nowElapsedMs: Long,
     minOffMs: Long = WATCHDOG_MIN_SCREEN_OFF_MS,
 ): Boolean = screenOffAtMs > 0L && nowElapsedMs - screenOffAtMs >= minOffMs
+
+internal fun shouldApplyFingerprintProbeResult(
+    running: Boolean,
+    expectedGen: Int,
+    actualGen: Int,
+    expectedGuid: String,
+    actualGuid: String?,
+): Boolean = running && expectedGen == actualGen && expectedGuid == actualGuid
+
+internal fun isWithinWatchdogGrace(
+    startedElapsedMs: Long,
+    nowElapsedMs: Long,
+    graceMs: Long,
+): Boolean = startedElapsedMs > 0L && (nowElapsedMs - startedElapsedMs) in 0 until graceMs
