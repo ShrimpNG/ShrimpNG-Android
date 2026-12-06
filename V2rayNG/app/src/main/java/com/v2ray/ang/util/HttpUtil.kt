@@ -26,6 +26,8 @@ import java.util.concurrent.TimeoutException
 
 object HttpUtil {
 
+    private val baseClient: OkHttpClient by lazy { OkHttpClient.Builder().build() }
+
     /** Remnawave `/api/sub/{uuid}/{clientType}` path segments. */
     private val SUBSCRIPTION_CLIENT_TYPES = setOf(
         "stash", "singbox", "mihomo", "json", "v2ray-json", "clash",
@@ -254,10 +256,10 @@ object HttpUtil {
         var redirects = 0
         val maxRedirects = 3
         var lastHeaders = emptyMap<String, String>()
+        val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = false)
 
         while (redirects++ < maxRedirects) {
             if (currentUrl == null) continue
-            val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = false)
             val finalUserAgent = if (request.userAgent.isNullOrBlank()) {
                 defaultUserAgent()
             } else {
@@ -351,7 +353,7 @@ object HttpUtil {
         proxyPassword: String?,
         followRedirects: Boolean
     ): OkHttpClient {
-        val builder = OkHttpClient.Builder()
+        val builder = baseClient.newBuilder()
             .connectTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
             .followRedirects(followRedirects)
