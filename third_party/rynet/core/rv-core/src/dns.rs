@@ -404,20 +404,105 @@ pub mod fake {
     const LIVE_MAX: usize = 16384;
     const BYTES_MAX: usize = 1 << 20;
 
+    enum JournalCmd {
+        Append(u32, String),
+        Compact(String),
+        Flush(std::sync::mpsc::Sender<()>),
+    }
+
+    fn open_writer(path: &std::path::Path) -> Option<std::io::BufWriter<std::fs::File>> {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+            .map(std::io::BufWriter::new)
+    }
+
+    fn spawn_journal_writer(path: std::path::PathBuf) -> std::sync::mpsc::Sender<JournalCmd> {
+        use std::io::Write;
+        use std::sync::mpsc::RecvTimeoutError;
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().name("rv-fakedns-io".into()).spawn(move || {
+            let mut writer = open_writer(&path);
+            let mut dirty = false;
+            loop {
+                let cmd = if dirty {
+                    match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+                        Ok(cmd) => cmd,
+                        Err(RecvTimeoutError::Timeout) => {
+                            if let Some(w) = writer.as_mut() {
+                                let _ = w.flush();
+                            }
+                            dirty = false;
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => {
+                            if let Some(w) = writer.as_mut() {
+                                let _ = w.flush();
+                            }
+                            break;
+                        }
+                    }
+                } else {
+                    match rx.recv() {
+                        Ok(cmd) => cmd,
+                        Err(_) => break,
+                    }
+                };
+                match cmd {
+                    JournalCmd::Append(off, name) => {
+                        if writer.is_none() {
+                            writer = open_writer(&path);
+                        }
+                        if let Some(w) = writer.as_mut() {
+                            let _ = writeln!(w, "{off} {name}");
+                            dirty = true;
+                        }
+                    }
+                    JournalCmd::Compact(buf) => {
+                        drop(writer.take());
+                        dirty = false;
+                        let tmp = path.with_extension("tmp");
+                        let written = std::fs::File::create(&tmp)
+                            .and_then(|mut f| f.write_all(buf.as_bytes()).and_then(|_| f.sync_data()))
+                            .and_then(|_| std::fs::rename(&tmp, &path));
+                        if let Err(e) = written {
+                            tracing::warn!("fakedns journal: {e}");
+                            let _ = std::fs::remove_file(&tmp);
+                        }
+                        writer = open_writer(&path);
+                    }
+                    JournalCmd::Flush(ack) => {
+                        if dirty {
+                            if let Some(w) = writer.as_mut() {
+                                let _ = w.flush();
+                            }
+                            dirty = false;
+                        }
+                        let _ = ack.send(());
+                    }
+                }
+            }
+        });
+        tx
+    }
+
     struct Pool {
         next: u32,
         tail: u32,
         bytes: usize,
         by_name: HashMap<String, u32>,
         by_ip: HashMap<u32, String>,
-        file: Option<std::fs::File>,
+        writer: Option<std::sync::mpsc::Sender<JournalCmd>>,
         path: Option<std::path::PathBuf>,
         lines: usize,
     }
 
     impl Pool {
         fn new() -> Self {
-            Pool { next: 1, tail: 1, bytes: 0, by_name: HashMap::new(), by_ip: HashMap::new(), file: None, path: None, lines: 0 }
+            Pool { next: 1, tail: 1, bytes: 0, by_name: HashMap::new(), by_ip: HashMap::new(), writer: None, path: None, lines: 0 }
         }
 
         fn step(off: u32) -> u32 {
@@ -449,9 +534,7 @@ pub mod fake {
             JOURNAL_MAX.max(2 * self.by_ip.len())
         }
 
-        fn compact(&mut self) {
-            use std::io::Write;
-            let Some(path) = self.path.clone() else { return };
+        fn compact_snapshot(&self) -> String {
             let mut all: Vec<_> = self.by_ip.iter().collect();
             let next = self.next;
             all.sort_by_key(|(off, _)| (**off + SIZE - next) % SIZE);
@@ -459,18 +542,15 @@ pub mod fake {
             for (off, name) in all {
                 buf.push_str(&format!("{off} {name}\n"));
             }
-            let tmp = path.with_extension("tmp");
-            let written = std::fs::File::create(&tmp)
-                .and_then(|mut f| f.write_all(buf.as_bytes()).and_then(|_| f.sync_data()))
-                .and_then(|_| std::fs::rename(&tmp, &path));
-            match written {
-                Ok(()) => self.lines = self.by_ip.len(),
-                Err(e) => {
-                    tracing::warn!("fakedns journal: {e}");
-                    let _ = std::fs::remove_file(&tmp);
-                }
+            buf
+        }
+
+        fn schedule_compact(&mut self) {
+            let Some(tx) = self.writer.as_ref() else { return };
+            let buf = self.compact_snapshot();
+            if tx.send(JournalCmd::Compact(buf)).is_ok() {
+                self.lines = self.by_ip.len();
             }
-            self.file = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok();
         }
 
         fn put(&mut self, off: u32, name: &str) {
@@ -515,10 +595,9 @@ pub mod fake {
             p.lines = lines;
         }
         p.path = Some(path.to_path_buf());
+        p.writer = Some(spawn_journal_writer(path.to_path_buf()));
         if p.lines > p.journal_limit() {
-            p.compact();
-        } else {
-            p.file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok();
+            p.schedule_compact();
         }
     }
 
@@ -546,17 +625,30 @@ pub mod fake {
         if !new {
             return Ipv4Addr::from(BASE + off);
         }
-        if let Some(f) = p.file.as_mut()
+        if let Some(tx) = p.writer.as_ref()
             && valid(name)
         {
-            use std::io::Write;
-            let _ = writeln!(f, "{off} {name}");
+            let _ = tx.send(JournalCmd::Append(off, name.to_string()));
             p.lines += 1;
             if p.lines > 4 * p.journal_limit() {
-                p.compact();
+                p.schedule_compact();
             }
         }
         Ipv4Addr::from(BASE + off)
+    }
+
+    pub fn flush() {
+        let tx = POOL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|p| p.writer.clone());
+        if let Some(tx) = tx {
+            let (ack_tx, ack_rx) = std::sync::mpsc::channel();
+            if tx.send(JournalCmd::Flush(ack_tx)).is_ok() {
+                let _ = ack_rx.recv();
+            }
+        }
     }
 
     pub fn name_for(ip: IpAddr) -> Option<String> {
@@ -597,6 +689,27 @@ pub mod fake {
             assert_eq!(p.by_ip.len(), LIVE_MAX);
             assert_eq!(p.by_ip.len(), p.by_name.len());
             assert!(p.by_ip.iter().all(|(off, name)| p.by_name[name] == *off));
+        }
+
+        #[test]
+        fn fake_pool_async_compacts_oversized_journal() {
+            let dir = std::env::temp_dir().join(format!("rv-fake-compact-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("fakedns");
+            let mut p = Pool::new();
+            p.path = Some(path.clone());
+            let tx = spawn_journal_writer(path.clone());
+            p.writer = Some(tx.clone());
+            p.assign("kept.test");
+            p.lines = 4 * p.journal_limit() + 1;
+            p.schedule_compact();
+            let (ack_tx, ack_rx) = std::sync::mpsc::channel();
+            tx.send(JournalCmd::Flush(ack_tx)).unwrap();
+            ack_rx.recv().unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_dir_all(&dir).ok();
+            assert_eq!(p.lines, 1);
+            assert_eq!(text.lines().collect::<Vec<_>>(), vec!["1 kept.test"]);
         }
     }
 }
@@ -884,6 +997,7 @@ mod tests {
         std::fs::write(&path, "7 kept.test\nbad line\n0 zero.test\n9 later.test\n").unwrap();
         fake::persist(&path);
         let a = fake::ip_for("journal-new.test");
+        fake::flush();
         let text = std::fs::read_to_string(&path).unwrap();
         let off = u32::from(a) - u32::from(std::net::Ipv4Addr::new(198, 19, 0, 0));
         assert!(text.contains(&format!("{off} journal-new.test\n")));

@@ -1004,4 +1004,17 @@
     <string name="routing_simple_v2_status_saved">Settings saved.</string>
     <string name="routing_simple_v2_status_saved_disconnected">Settings saved. Not connected.</string>
     <string name="routing_simple_v2_trusted_override">This Wi-Fi is trusted. The network exception sends site traffic outside the proxy, regardless of the list.</string>
+    <string name="title_pref_vpn_metered">Treat VPN as metered</string>
+    <string name="summary_pref_vpn_metered">Mark the VPN interface as metered to restrict background downloads and sync over the tunnel (API 29+).</string>
+    <string name="title_pref_tunnel_watchdog_failover">Switch server on tunnel failure</string>
+    <string name="summary_pref_tunnel_watchdog_failover">When the watchdog detects a dead tunnel, try switching to another reachable favorite or subscription server.</string>
+    <string name="title_pref_auto_switch_network_server">Auto-switch network-tagged servers</string>
+    <string name="summary_pref_auto_switch_network_server">Automatically switch to a compatible server when switching between Wi-Fi and mobile data for servers tagged only Wi-Fi / only Mobile.</string>
+    <string name="toast_sub_refresh_in_progress">Subscription update is already in progress</string>
+    <string name="title_pref_hwid_domain_scoped">Per-domain HWID</string>
+    <string name="summary_pref_hwid_domain_scoped">Derive a distinct hashed HWID for each subscription host instead of sharing one ID across providers.</string>
+    <string name="sub_setting_send_hwid">Send device ID (HWID)</string>
+    <string name="url_scheme_import_title">Import configuration?</string>
+    <string name="url_scheme_import_message">Allow importing from external source?\n\n%1$s</string>
+    <string name="url_scheme_import_confirm">Import</string>
 </resources>

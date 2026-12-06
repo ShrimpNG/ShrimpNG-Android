@@ -1,5 +1,8 @@
 package com.v2ray.ang
 
+import androidx.core.content.ContextCompat
+import com.v2ray.ang.receiver.ACTION_TASKER_FIRE_SETTING
+import com.v2ray.ang.receiver.shouldHandleTaskerBroadcast
 import com.v2ray.ang.util.Utils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,6 +60,15 @@ class UtilsTest {
 
         assertFalse(Utils.isIpInCidr("invalid-ip", "192.168.1.0/24"))
         assertFalse(Utils.isIpInCidr("192.168.1.1", "invalid-cidr"))
+    }
+
+    @Test
+    fun test_receiverFlags_and_taskerGuard() {
+        assertEquals(ContextCompat.RECEIVER_NOT_EXPORTED, Utils.receiverFlags())
+        assertFalse(shouldHandleTaskerBroadcast(ACTION_TASKER_FIRE_SETTING, enabled = false))
+        assertFalse(shouldHandleTaskerBroadcast(null, enabled = true))
+        assertFalse(shouldHandleTaskerBroadcast("com.example.OTHER", enabled = true))
+        assertTrue(shouldHandleTaskerBroadcast(ACTION_TASKER_FIRE_SETTING, enabled = true))
     }
 
 }

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.databinding.ActivityUrlSchemeBinding
@@ -12,6 +13,7 @@ import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.DecoyManager
 import com.v2ray.ang.util.LogUtil
+import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -26,32 +28,55 @@ import kotlinx.coroutines.withContext
  * `add` / `sub` are aliases of `install-sub`; `install-config` imports a single config instead.
  */
 class UrlSchemeActivity : BaseActivity() {
+    override val bypassDecoyGate: Boolean = true
+
     private val binding by lazy { ActivityUrlSchemeBinding.inflate(layoutInflater) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
 
-        // The import has to finish before this activity does: it runs on lifecycleScope, which is
-        // cancelled on destroy. Finishing first used to kill the subscription fetch mid-flight,
-        // leaving a bare "import sub" entry with no servers until the user hit refresh by hand.
-        lifecycleScope.launch {
-            try {
-                handleIntent()
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "Error processing URL scheme", e)
-                toastError(R.string.toast_failure)
-            }
+        val pending = resolvePendingImport()
+        if (pending == null) {
+            if (intent.action == Intent.ACTION_VIEW) toastError(R.string.toast_failure)
             openApp()
             finish()
+            return
         }
+
+        val (target, fragment) = pending
+        var importStarted = false
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.url_scheme_import_title)
+            .setMessage(getString(R.string.url_scheme_import_message, formatImportPreview(target)))
+            .setPositiveButton(R.string.url_scheme_import_confirm) { _, _ ->
+                if (importStarted) return@setPositiveButton
+                importStarted = true
+                // The import has to finish before this activity does: it runs on lifecycleScope, which is
+                // cancelled on destroy.
+                lifecycleScope.launch {
+                    try {
+                        importTarget(target, fragment)
+                    } catch (e: Exception) {
+                        LogUtil.e(AppConfig.TAG, "Error processing URL scheme", e)
+                        toastError(R.string.toast_failure)
+                    }
+                    openApp()
+                    finish()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+            .setOnCancelListener { if (!importStarted) finish() }
+            .show()
     }
 
-    private suspend fun handleIntent() {
-        when (intent.action) {
+    private fun resolvePendingImport(): Pair<String, String?>? {
+        return when (intent.action) {
             Intent.ACTION_SEND -> {
                 if ("text/plain" == intent.type) {
-                    importTarget(intent.getStringExtra(Intent.EXTRA_TEXT), null)
+                    intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let { it to null }
+                } else {
+                    null
                 }
             }
 
@@ -59,11 +84,13 @@ class UrlSchemeActivity : BaseActivity() {
                 val uri: Uri? = intent.data
                 when (uri?.host) {
                     "install-config", "install-sub", "add", "sub" ->
-                        importTarget(extractTarget(uri), uri.fragment)
+                        extractTarget(uri)?.takeIf { it.isNotBlank() }?.let { it to uri.fragment }
 
-                    else -> toastError(R.string.toast_failure)
+                    else -> null
                 }
             }
+
+            else -> null
         }
     }
 
@@ -111,5 +138,27 @@ class UrlSchemeActivity : BaseActivity() {
     private fun openApp() {
         val target = if (DecoyManager.isActive()) DecoyCalculatorActivity::class.java else MainActivity::class.java
         startActivity(Intent(this, target))
+    }
+
+    companion object {
+        private val SCHEME_PREFIX_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*$")
+
+        internal fun formatImportPreview(target: String): String {
+            val trimmed = target.trim()
+            if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+                return Utils.redactUrlForLog(trimmed)
+            }
+            val lines = trimmed.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            val schemes = lines.mapNotNull { line ->
+                val idx = line.indexOf("://")
+                if (idx > 0) line.substring(0, idx).lowercase().takeIf { SCHEME_PREFIX_REGEX.matches(it) } else null
+            }.distinct()
+            return when {
+                lines.size <= 1 && schemes.size == 1 -> "${schemes.first()}://"
+                lines.size > 1 && schemes.isNotEmpty() -> "${lines.size} items (${schemes.joinToString(", ")})"
+                lines.size > 1 -> "${lines.size} items"
+                else -> "<config>"
+            }
+        }
     }
 }

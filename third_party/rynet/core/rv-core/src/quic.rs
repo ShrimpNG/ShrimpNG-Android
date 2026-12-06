@@ -89,6 +89,20 @@ pub(crate) fn client_config_announced(
     client_config_at(crypto, q, incoming, datagrams, Arc::new(std::sync::atomic::AtomicU64::new(0)), std::time::UNIX_EPOCH)
 }
 
+const QUIET_KEEPALIVE_SECS: u64 = 60;
+
+pub(crate) fn effective_keepalive_secs(period: u64, max_idle: u64, quiet: bool) -> u64 {
+    if period == 0 || !quiet {
+        return period;
+    }
+    if max_idle > 0 {
+        let cap = max_idle.saturating_sub(5).max(period);
+        period.max(QUIET_KEEPALIVE_SECS.min(cap))
+    } else {
+        period.max(QUIET_KEEPALIVE_SECS)
+    }
+}
+
 fn client_config_at(
     crypto: quinn::crypto::rustls::QuicClientConfig,
     q: &rv_config::QuicParams,
@@ -99,7 +113,8 @@ fn client_config_at(
 ) -> Result<quinn::ClientConfig, Error> {
     let mut t = quinn::TransportConfig::default();
     t.max_idle_timeout(Some(Duration::from_secs(q.max_idle_timeout).try_into().map_err(|_| Error::Config("maxIdleTimeout".into()))?));
-    t.keep_alive_interval((q.keep_alive_period > 0).then(|| Duration::from_secs(q.keep_alive_period)));
+    let ka = effective_keepalive_secs(q.keep_alive_period, q.max_idle_timeout, crate::engine::quiet());
+    t.keep_alive_interval((ka > 0).then(|| Duration::from_secs(ka)));
     let var = |v: u64| quinn::VarInt::from_u64(v).map_err(|_| Error::Config("window".into()));
     t.stream_receive_window(var(q.max_stream_window)?);
     t.receive_window(var(q.max_conn_window)?);
@@ -548,5 +563,14 @@ mod tests {
         up.abort();
         down.abort();
         task.abort();
+    }
+
+    #[test]
+    fn effective_keepalive_stretches_in_quiet_within_idle_budget() {
+        assert_eq!(effective_keepalive_secs(0, 120, true), 0);
+        assert_eq!(effective_keepalive_secs(15, 120, false), 15);
+        assert_eq!(effective_keepalive_secs(15, 120, true), 60);
+        assert_eq!(effective_keepalive_secs(15, 30, true), 25);
+        assert_eq!(effective_keepalive_secs(15, 0, true), 60);
     }
 }

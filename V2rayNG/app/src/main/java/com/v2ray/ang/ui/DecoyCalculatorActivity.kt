@@ -10,6 +10,7 @@ import androidx.appcompat.widget.Toolbar
 import com.v2ray.ang.R
 import com.v2ray.ang.databinding.ActivityDecoyCalculatorBinding
 import com.v2ray.ang.handler.AppIconManager
+import com.v2ray.ang.handler.DecoyAutoLock
 import com.v2ray.ang.handler.DecoyManager
 import com.v2ray.ang.util.SimpleExpression
 import java.math.BigDecimal
@@ -24,6 +25,8 @@ import java.math.RoundingMode
  * switched off it forwards straight through, before any of its own UI is drawn.
  */
 class DecoyCalculatorActivity : BaseActivity() {
+
+    override val bypassDecoyGate: Boolean = true
 
     private val binding by lazy { ActivityDecoyCalculatorBinding.inflate(layoutInflater) }
 
@@ -125,6 +128,7 @@ class DecoyCalculatorActivity : BaseActivity() {
             "C" -> expression = expression.dropLast(1)
             "=" -> {
                 if (DecoyManager.matchesUnlock(expression)) {
+                    DecoyAutoLock.markUnlocked()
                     expression = ""
                     render()
                     openClient()

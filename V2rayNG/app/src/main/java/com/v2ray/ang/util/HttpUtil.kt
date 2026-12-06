@@ -26,6 +26,10 @@ import java.util.concurrent.TimeoutException
 
 object HttpUtil {
 
+    private val baseClient: OkHttpClient by lazy { OkHttpClient.Builder().build() }
+
+    fun newClientBuilder(): OkHttpClient.Builder = baseClient.newBuilder()
+
     /** Remnawave `/api/sub/{uuid}/{clientType}` path segments. */
     private val SUBSCRIPTION_CLIENT_TYPES = setOf(
         "stash", "singbox", "mihomo", "json", "v2ray-json", "clash",
@@ -42,12 +46,19 @@ object HttpUtil {
     fun toIdnUrl(str: String): String {
         val url = URL(str)
         val host = url.host
-        val asciiHost = IDN.toASCII(url.host, IDN.ALLOW_UNASSIGNED)
-        if (host != asciiHost) {
-            return str.replace(host, asciiHost)
-        } else {
-            return str
-        }
+        val asciiHost = IDN.toASCII(host, IDN.ALLOW_UNASSIGNED)
+        if (host == asciiHost || host.isEmpty()) return str
+        val schemeEnd = str.indexOf("://")
+        if (schemeEnd < 0) return str
+        val authorityStart = schemeEnd + 3
+        val authorityEnd = str.indexOfAny(charArrayOf('/', '?', '#'), authorityStart).let { if (it < 0) str.length else it }
+        val authority = str.substring(authorityStart, authorityEnd)
+        val userInfoEnd = authority.lastIndexOf('@')
+        val hostStartInAuthority = if (userInfoEnd >= 0) userInfoEnd + 1 else 0
+        val hostIdx = authority.indexOf(host, hostStartInAuthority)
+        if (hostIdx < 0) return str
+        val absHostStart = authorityStart + hostIdx
+        return str.substring(0, absHostStart) + asciiHost + str.substring(absHostStart + host.length)
     }
 
     /**
@@ -216,14 +227,26 @@ object HttpUtil {
      * same headers against Remnawave-style `/json` paths so balancers/templates survive without
      * impersonating another client.
      */
+    enum class DownloadStatus {
+        DOWNLOADED,
+        NOT_MODIFIED,
+        FAILED,
+    }
+
+    data class FileDownloadResult(
+        val status: DownloadStatus,
+        val etag: String? = null,
+        val lastModified: String? = null,
+    )
+
     @Throws(IOException::class)
     fun fetchSubscriptionPreferringJson(request: UrlContentRequest): UrlFetchResult {
         val primary = fetchUrlWithUserAgent(request)
-        if (primary.body.isBlank() || looksLikeXrayJsonSubscription(primary.body)) return primary
+        if (primary.notModified || primary.body.isBlank() || looksLikeXrayJsonSubscription(primary.body)) return primary
         for (jsonUrl in subscriptionJsonPathCandidates(request.url)) {
             try {
                 val probed = fetchUrlWithUserAgent(request.copy(url = jsonUrl))
-                if (looksLikeXrayJsonSubscription(probed.body)) return probed
+                if (probed.notModified || looksLikeXrayJsonSubscription(probed.body)) return probed
             } catch (_: Exception) {
                 // Path disabled / not Remnawave / 404 — keep trying or fall back.
             }
@@ -242,10 +265,10 @@ object HttpUtil {
         var redirects = 0
         val maxRedirects = 3
         var lastHeaders = emptyMap<String, String>()
+        val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = false)
 
         while (redirects++ < maxRedirects) {
             if (currentUrl == null) continue
-            val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = false)
             val finalUserAgent = if (request.userAgent.isNullOrBlank()) {
                 defaultUserAgent()
             } else {
@@ -256,8 +279,12 @@ object HttpUtil {
                 .get()
                 .header("User-agent", finalUserAgent)
                 .header("Connection", "close")
+            request.ifNoneMatch?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-None-Match", it) }
+            request.ifModifiedSince?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-Modified-Since", it) }
 
-            DeviceHwid.applyToRequest(AngApplication.application, requestBuilder)
+            if (request.sendHwid) {
+                DeviceHwid.applyToRequest(AngApplication.application, requestBuilder, currentUrl)
+            }
 
             applyEmbeddedBasicAuthHeader(currentUrl, requestBuilder)
 
@@ -280,10 +307,20 @@ object HttpUtil {
                         continue
                     }
 
+                    response.code == 304 -> {
+                        return UrlFetchResult(
+                            body = "",
+                            headers = lastHeaders,
+                            notModified = true,
+                            finalUrl = currentUrl,
+                        )
+                    }
+
                     response.isSuccessful -> {
                         return UrlFetchResult(
                             body = response.body?.string() ?: "",
                             headers = lastHeaders,
+                            finalUrl = currentUrl,
                         )
                     }
 
@@ -325,7 +362,7 @@ object HttpUtil {
         proxyPassword: String?,
         followRedirects: Boolean
     ): OkHttpClient {
-        val builder = OkHttpClient.Builder()
+        val builder = baseClient.newBuilder()
             .connectTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
             .followRedirects(followRedirects)
@@ -371,8 +408,57 @@ object HttpUtil {
     fun downloadToFile(
         request: UrlContentRequest,
         targetFile: File
-    ): Boolean {
-        val url = request.url ?: return false
+    ): Boolean = downloadToFileConditional(request, targetFile).status == DownloadStatus.DOWNLOADED
+
+    fun downloadToFileConditional(
+        request: UrlContentRequest,
+        targetFile: File
+    ): FileDownloadResult {
+        val url = request.url ?: return FileDownloadResult(DownloadStatus.FAILED)
+        val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = true)
+        val requestBuilder = Request.Builder()
+            .url(url)
+            .get()
+            .header("Connection", "close")
+        request.ifNoneMatch?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-None-Match", it) }
+        request.ifModifiedSince?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-Modified-Since", it) }
+        if (request.httpPort != 0 && !request.proxyUsername.isNullOrBlank() && !request.proxyPassword.isNullOrBlank()) {
+            requestBuilder.header("Proxy-Authorization", Credentials.basic(request.proxyUsername, request.proxyPassword))
+        }
+
+        return try {
+            client.newCall(requestBuilder.build()).execute().use { response ->
+                if (response.code == 304) {
+                    return FileDownloadResult(
+                        status = DownloadStatus.NOT_MODIFIED,
+                        etag = response.header("ETag") ?: request.ifNoneMatch,
+                        lastModified = response.header("Last-Modified") ?: request.ifModifiedSince,
+                    )
+                }
+                if (!response.isSuccessful) {
+                    LogUtil.w(AppConfig.TAG, "Failed to download file, code=${response.code}, url=$url")
+                    return FileDownloadResult(DownloadStatus.FAILED)
+                }
+                val body = response.body ?: return FileDownloadResult(DownloadStatus.FAILED)
+                body.byteStream().use { input ->
+                    targetFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                FileDownloadResult(
+                    status = DownloadStatus.DOWNLOADED,
+                    etag = response.header("ETag"),
+                    lastModified = response.header("Last-Modified"),
+                )
+            }
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "Failed to download file: $url", e)
+            FileDownloadResult(DownloadStatus.FAILED)
+        }
+    }
+
+    fun fetchTextOptional(request: UrlContentRequest, maxBytes: Int = 4096): String? {
+        val url = request.url ?: return null
         val client = buildOkHttpClient(request.timeout, request.httpPort, request.proxyUsername, request.proxyPassword, followRedirects = true)
         val requestBuilder = Request.Builder()
             .url(url)
@@ -384,21 +470,22 @@ object HttpUtil {
 
         return try {
             client.newCall(requestBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    LogUtil.w(AppConfig.TAG, "Failed to download file, code=${response.code}, url=$url")
-                    return false
-                }
-                val body = response.body ?: return false
-                body.byteStream().use { input ->
-                    targetFile.outputStream().use { output ->
-                        input.copyTo(output)
+                if (!response.isSuccessful) return null
+                val body = response.body ?: return null
+                val bytes = body.byteStream().use { input ->
+                    val buf = ByteArray(maxBytes)
+                    var total = 0
+                    while (total < maxBytes) {
+                        val read = input.read(buf, total, maxBytes - total)
+                        if (read <= 0) break
+                        total += read
                     }
+                    String(buf, 0, total, Charsets.UTF_8)
                 }
-                true
+                bytes.trim().takeIf { it.isNotEmpty() }
             }
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to download file: $url", e)
-            false
+        } catch (_: Exception) {
+            null
         }
     }
 }

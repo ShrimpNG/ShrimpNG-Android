@@ -1000,4 +1000,17 @@
     <string name="routing_simple_v2_status_saved">Настройки сохранены.</string>
     <string name="routing_simple_v2_status_saved_disconnected">Настройки сохранены. Подключение выключено.</string>
     <string name="routing_simple_v2_trusted_override">Текущий Wi-Fi доверенный. Исключение для этой сети направляет сайты мимо прокси независимо от списка.</string>
+    <string name="title_pref_vpn_metered">Считать VPN тарифицируемым</string>
+    <string name="summary_pref_vpn_metered">Помечать VPN как лимитную сеть, чтобы ограничить фоновые загрузки и синхронизацию (Android 10+).</string>
+    <string name="title_pref_tunnel_watchdog_failover">Переключать сервер при сбое туннеля</string>
+    <string name="summary_pref_tunnel_watchdog_failover">Если watchdog обнаружит зависший туннель, пробовать переключиться на другой доступный избранный или сервер из подписки.</string>
+    <string name="title_pref_auto_switch_network_server">Автопереключение серверов по типу сети</string>
+    <string name="summary_pref_auto_switch_network_server">Автоматически переключаться на совместимый сервер при смене Wi-Fi и мобильной сети для узлов с метками only Wi-Fi / only Mobile.</string>
+    <string name="toast_sub_refresh_in_progress">Обновление подписки уже выполняется</string>
+    <string name="title_pref_hwid_domain_scoped">Отдельный HWID для каждого домена</string>
+    <string name="summary_pref_hwid_domain_scoped">Вычислять отдельный хешированный HWID для каждого сервера подписки вместо одного общего идентификатора.</string>
+    <string name="sub_setting_send_hwid">Отправлять ID устройства (HWID)</string>
+    <string name="url_scheme_import_title">Импортировать конфигурацию?</string>
+    <string name="url_scheme_import_message">Разрешить импорт из внешнего источника?\n\n%1$s</string>
+    <string name="url_scheme_import_confirm">Импортировать</string>
 </resources>

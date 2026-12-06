@@ -13,6 +13,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use rv_core::engine::Engine;
 use rv_host::EngineHandler;
@@ -42,6 +43,10 @@ impl Settings {
     }
 }
 
+const MAX_CONNS: usize = 512;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+const UDP_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
 pub async fn serve(
     h: Rc<EngineHandler>,
     settings: Settings,
@@ -70,6 +75,11 @@ pub async fn serve(
             _ = &mut stop => return Ok(()),
             a = listener.accept() => {
                 let Ok((s, src)) = a else { continue };
+                while conns.try_join_next().is_some() {}
+                if conns.len() >= MAX_CONNS {
+                    tracing::warn!(target: "rv::core", "proxy conn limit ({MAX_CONNS}) reached, dropping {src}");
+                    continue;
+                }
                 let engine = h.current();
                 let settings = settings.clone();
                 conns.spawn_local(async move {
@@ -106,11 +116,16 @@ fn dest(host: &str, port: u16) -> io::Result<SocketAddr> {
 async fn handle(engine: Rc<Engine>, settings: &Settings, mut s: TcpStream, src: SocketAddr) -> io::Result<()> {
     s.set_nodelay(true)?;
     let mut first = [0u8; 1];
-    if s.peek(&mut first).await? == 0 {
+    let peeked = tokio::time::timeout(HANDSHAKE_TIMEOUT, s.peek(&mut first))
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "proxy: handshake timeout"))??;
+    if peeked == 0 {
         return Ok(());
     }
     if first[0] == 5 {
-        return match socks5(&mut s, settings).await? {
+        return match tokio::time::timeout(HANDSHAKE_TIMEOUT, socks5(&mut s, settings))
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "socks: handshake timeout"))?? {
             Request::Connect(dst) => relay(&engine, s, src, dst).await,
             Request::Udp => udp_associate(engine, s, src).await,
         };
@@ -121,19 +136,26 @@ async fn handle(engine: Rc<Engine>, settings: &Settings, mut s: TcpStream, src: 
 async fn http(engine: &Engine, settings: &Settings, mut s: TcpStream, src: SocketAddr) -> io::Result<()> {
     let mut head = Vec::with_capacity(1024);
     let mut buf = [0u8; 4096];
-    let end = loop {
-        let n = s.read(&mut buf).await?;
-        if n == 0 {
-            return Ok(());
+    let end = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+        loop {
+            let n = s.read(&mut buf).await?;
+            if n == 0 {
+                return Ok(0);
+            }
+            head.extend_from_slice(&buf[..n]);
+            if let Some(i) = head.windows(4).position(|w| w == b"\r\n\r\n") {
+                return Ok(i + 4);
+            }
+            if head.len() > 64 * 1024 {
+                return Err(io::Error::other("http: header too large"));
+            }
         }
-        head.extend_from_slice(&buf[..n]);
-        if let Some(i) = head.windows(4).position(|w| w == b"\r\n\r\n") {
-            break i + 4;
-        }
-        if head.len() > 64 * 1024 {
-            return Err(io::Error::other("http: header too large"));
-        }
-    };
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "http: header timeout"))??;
+    if end == 0 {
+        return Ok(());
+    }
     let text = String::from_utf8_lossy(&head[..end]).into_owned();
     let mut lines = text.split("\r\n");
     let request = lines.next().unwrap_or("");
@@ -351,14 +373,18 @@ async fn udp_loop(engine: Rc<Engine>, ctrl: &mut TcpStream, client: SocketAddr, 
     let mut tasks = tokio::task::JoinSet::new();
     let mut buf = vec![0u8; 65536];
     let mut probe = [0u8; 64];
+    let idle = tokio::time::sleep(UDP_IDLE_TIMEOUT);
+    tokio::pin!(idle);
     loop {
         tokio::select! {
+            _ = &mut idle => return Ok(()),
             r = ctrl.read(&mut probe) => {
                 if matches!(r, Ok(0) | Err(_)) {
                     return Ok(());
                 }
             }
             r = sock.recv_from(&mut buf) => {
+                idle.as_mut().reset(tokio::time::Instant::now() + UDP_IDLE_TIMEOUT);
                 let (n, from) = r?;
                 // Only the client that asked; any other sender is dropped.
                 if from.ip() != client.ip() {

@@ -11,6 +11,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkerParameters
 import androidx.work.multiprocess.RemoteWorkManager
 import androidx.work.workDataOf
+import com.google.gson.reflect.TypeToken
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.UrlContentRequest
 import com.v2ray.ang.dto.entities.AssetUrlCache
@@ -18,10 +19,12 @@ import com.v2ray.ang.dto.entities.AssetUrlItem
 import com.v2ray.ang.extension.concatUrl
 import com.v2ray.ang.util.GeoDatIndex
 import com.v2ray.ang.util.HttpUtil
+import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import java.io.File
 import java.io.RandomAccessFile
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -39,9 +42,25 @@ import java.util.concurrent.TimeUnit
 object GeoAssetUpdater {
 
     private val builtInGeoFiles = listOf(AppConfig.GEOSITE_DAT, AppConfig.GEOIP_DAT, AppConfig.GEOIP_ONLY_CN_PRIVATE_DAT)
+    private val atomicPairNames = setOf(AppConfig.GEOSITE_DAT, AppConfig.GEOIP_DAT)
 
     private const val REPAIR_TASK = AppConfig.GEO_ASSET_UPDATE_TASK + "_repair"
+    private const val BACKOFF_TASK = AppConfig.GEO_ASSET_UPDATE_TASK + "_backoff"
     private const val KEY_REPAIR = "repair"
+
+    private data class GeoValidator(
+        val etag: String? = null,
+        val lastModified: String? = null,
+    )
+
+    private data class PreparedAsset(
+        val remarks: String,
+        val url: String,
+        val tempFile: File?,
+        val targetFile: File,
+        val validator: GeoValidator?,
+        val ok: Boolean,
+    )
 
     /** A repair download at most this often, however many configs come out short meanwhile. */
     private val REPAIR_MIN_INTERVAL_MS = TimeUnit.MINUTES.toMillis(30)
@@ -100,64 +119,171 @@ object GeoAssetUpdater {
         return withAssetLock(extDir) { downloadAllLocked(extDir, assets) }
     }
 
+    private fun loadValidators(): Map<String, GeoValidator> {
+        val raw = MmkvManager.decodeSettingsString(AppConfig.PREF_GEO_VALIDATORS).orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val type = object : TypeToken<Map<String, GeoValidator>>() {}.type
+            com.google.gson.Gson().fromJson<Map<String, GeoValidator>>(raw, type).orEmpty()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveValidators(validators: Map<String, GeoValidator>) {
+        MmkvManager.encodeSettings(AppConfig.PREF_GEO_VALIDATORS, JsonUtil.toJson(validators))
+    }
+
     private fun downloadAllLocked(extDir: File, assets: List<AssetUrlCache>): Result {
         // Left behind by a download or restore that was killed midway; nothing else holds them now.
         extDir.listFiles()
-            ?.filter { f -> listOf("_temp", ".download", ".bundled").any { f.name.endsWith(it) } }
+            ?.filter { f -> listOf("_temp", ".download", ".bundled", ".bak").any { f.name.endsWith(it) } }
             ?.forEach { it.delete() }
         val httpPort = SettingsManager.getHttpPort()
         val proxyUsername = SettingsManager.getSocksUsername()
         val proxyPassword = SettingsManager.getSocksPassword()
+        val portsToTry = if (httpPort == 0) listOf(0) else listOf(httpPort, 0)
+        val validators = loadValidators().toMutableMap()
+        val initialValidators = validators.toMap()
         var successCount = 0
         val failures = mutableListOf<String>()
 
-        assets.forEach { cache ->
-            val item = cache.assetUrl
-            val portsToTry = if (httpPort == 0) listOf(0) else listOf(httpPort, 0)
-            if (portsToTry.any { tryDownload(item, extDir, it, proxyUsername, proxyPassword) }) {
-                successCount++
+        val (pairAssets, otherAssets) = assets.partition { it.assetUrl.remarks in atomicPairNames }
+
+        if (pairAssets.isNotEmpty()) {
+            val prepared = pairAssets.map { prepareAsset(it.assetUrl, extDir, portsToTry, proxyUsername, proxyPassword, validators) }
+            if (prepared.all { it.ok }) {
+                val toCommit = prepared.mapNotNull { p -> p.tempFile?.let { it to p.targetFile } }
+                if (toCommit.isEmpty() || commitStagedPair(toCommit)) {
+                    successCount += prepared.size
+                    prepared.forEach { p -> p.validator?.let { validators[p.url] = it } }
+                } else {
+                    prepared.forEach { p ->
+                        p.tempFile?.delete()
+                        failures.add(p.remarks)
+                    }
+                }
             } else {
-                failures.add(item.remarks)
+                prepared.forEach { p ->
+                    p.tempFile?.delete()
+                    if (!p.ok) failures.add(p.remarks)
+                }
             }
         }
 
+        otherAssets.forEach { cache ->
+            val p = prepareAsset(cache.assetUrl, extDir, portsToTry, proxyUsername, proxyPassword, validators)
+            if (p.ok && (p.tempFile == null || commitStagedPair(listOf(p.tempFile to p.targetFile)))) {
+                successCount++
+                p.validator?.let { validators[p.url] = it }
+            } else {
+                p.tempFile?.delete()
+                failures.add(p.remarks)
+            }
+        }
+
+        if (validators != initialValidators) {
+            saveValidators(validators)
+        }
         if (successCount > 0) {
             MmkvManager.encodeSettings(AppConfig.PREF_GEO_LAST_UPDATE, System.currentTimeMillis())
         }
         return Result(successCount, failures.size, failures)
     }
 
-    private fun tryDownload(
+    private fun prepareAsset(
         item: AssetUrlItem,
         extDir: File,
-        httpPort: Int,
+        portsToTry: List<Int>,
         proxyUsername: String?,
-        proxyPassword: String?
-    ): Boolean {
-        // Unique per attempt: the Asset files screen and the background refresh can overlap, and
-        // two writers on one temp file would interleave into something neither downloaded.
-        val targetTemp = File(extDir, "${item.remarks}.${UUID.randomUUID()}.download")
+        proxyPassword: String?,
+        validators: Map<String, GeoValidator>,
+    ): PreparedAsset {
         val target = File(extDir, item.remarks)
-        try {
-            val downloaded = HttpUtil.downloadToFile(
-                UrlContentRequest(
-                    url = item.url,
-                    timeout = 15000,
-                    httpPort = httpPort,
-                    proxyUsername = proxyUsername,
-                    proxyPassword = proxyPassword
-                ),
-                targetTemp
-            )
-            // An empty body would replace a working rule set with one the core refuses to load.
-            if (downloaded && targetTemp.length() > 0 && isAcceptable(item.remarks, targetTemp, target)) {
-                if (targetTemp.renameTo(target)) return true
-                LogUtil.w(AppConfig.TAG, "GeoAssetUpdater: could not move ${item.remarks} into place")
+        val targetValid = target.exists() && target.length() > 0 &&
+            (!item.remarks.endsWith(".dat", ignoreCase = true) || GeoDatIndex.codes(target) != null)
+        if (targetValid) {
+            val localSha = runCatching { sha256Of(target) }.getOrNull()
+            if (localSha != null && matchesRemoteSha256(item.url, localSha, portsToTry, proxyUsername, proxyPassword)) {
+                return PreparedAsset(item.remarks, item.url, null, target, validators[item.url], ok = true)
             }
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to download geo file: ${item.remarks}", e)
         }
-        targetTemp.delete()
+
+        val savedValidator = if (targetValid) validators[item.url] else null
+        for (port in portsToTry) {
+            val targetTemp = File(extDir, "${item.remarks}.${UUID.randomUUID()}.download")
+            try {
+                val res = HttpUtil.downloadToFileConditional(
+                    UrlContentRequest(
+                        url = item.url,
+                        timeout = 15000,
+                        httpPort = port,
+                        proxyUsername = proxyUsername,
+                        proxyPassword = proxyPassword,
+                        ifNoneMatch = savedValidator?.etag,
+                        ifModifiedSince = savedValidator?.lastModified,
+                    ),
+                    targetTemp,
+                )
+                when (res.status) {
+                    HttpUtil.DownloadStatus.NOT_MODIFIED -> {
+                        targetTemp.delete()
+                        return PreparedAsset(
+                            item.remarks,
+                            item.url,
+                            null,
+                            target,
+                            GeoValidator(res.etag ?: savedValidator?.etag, res.lastModified ?: savedValidator?.lastModified),
+                            ok = true,
+                        )
+                    }
+
+                    HttpUtil.DownloadStatus.DOWNLOADED -> {
+                        if (targetTemp.length() > 0 && isAcceptable(item.remarks, targetTemp, target)) {
+                            return PreparedAsset(
+                                item.remarks,
+                                item.url,
+                                targetTemp,
+                                target,
+                                GeoValidator(res.etag, res.lastModified),
+                                ok = true,
+                            )
+                        }
+                    }
+
+                    HttpUtil.DownloadStatus.FAILED -> Unit
+                }
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Failed to download geo file: ${item.remarks}", e)
+            }
+            targetTemp.delete()
+        }
+        return PreparedAsset(item.remarks, item.url, null, target, null, ok = false)
+    }
+
+    private fun matchesRemoteSha256(
+        assetUrl: String,
+        localSha256: String,
+        portsToTry: List<Int>,
+        proxyUsername: String?,
+        proxyPassword: String?,
+    ): Boolean {
+        val shaUrls = listOf("$assetUrl.sha256", "$assetUrl.sha256sum")
+        for (port in portsToTry) {
+            for (shaUrl in shaUrls) {
+                val text = HttpUtil.fetchTextOptional(
+                    UrlContentRequest(
+                        url = shaUrl,
+                        timeout = 5000,
+                        httpPort = port,
+                        proxyUsername = proxyUsername,
+                        proxyPassword = proxyPassword,
+                    ),
+                )
+                val remoteSha = parseSha256Hex(text)
+                if (remoteSha != null) {
+                    return remoteSha == localSha256
+                }
+            }
+        }
         return false
     }
 
@@ -257,9 +383,15 @@ object GeoAssetUpdater {
         }
     }
 
+    internal fun periodicConstraints(): Constraints =
+        Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+
     /**
-     * Keeps the daily refresh in line with the setting. KEEP: calling this on every app start
-     * must not push the next run back by a day each time.
+     * Keeps the daily refresh in line with the setting. UPDATE applies updated constraints
+     * while preserving the existing periodic schedule.
      */
     fun schedule(context: Context) {
         val workManager = RemoteWorkManager.getInstance(context)
@@ -268,16 +400,12 @@ object GeoAssetUpdater {
             return
         }
         val request = PeriodicWorkRequestBuilder<UpdateTask>(1, TimeUnit.DAYS)
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build()
-            )
+            .setConstraints(periodicConstraints())
             .addTag(AppConfig.GEO_ASSET_UPDATE_TASK)
             .build()
         workManager.enqueueUniquePeriodicWork(
             AppConfig.GEO_ASSET_UPDATE_TASK,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             request,
         )
     }
@@ -293,8 +421,90 @@ object GeoAssetUpdater {
                 AppConfig.TAG,
                 "GeoAssetUpdater: ${result.successCount} updated, failed: ${result.failedAssets}"
             )
-            // Nothing at all came through: most likely no usable network yet, try again later.
-            return if (result.successCount == 0 && result.failureCount > 0) Result.retry() else Result.success()
+            val workManager = RemoteWorkManager.getInstance(applicationContext)
+            if (result.successCount == 0 && result.failureCount > 0) {
+                val failures = MmkvManager.decodeSettingsInt(AppConfig.PREF_GEO_CONSECUTIVE_FAILURES, 0) + 1
+                MmkvManager.encodeSettings(AppConfig.PREF_GEO_CONSECUTIVE_FAILURES, failures)
+                if (isAutoUpdateEnabled()) {
+                    val delayMinutes = geoRetryBackoffMinutes(failures)
+                    val retryRequest = OneTimeWorkRequestBuilder<UpdateTask>()
+                        .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+                        .setConstraints(
+                            Constraints.Builder()
+                                .setRequiredNetworkType(NetworkType.CONNECTED)
+                                .build()
+                        )
+                        .addTag(AppConfig.GEO_ASSET_UPDATE_TASK)
+                        .build()
+                    workManager.enqueueUniqueWork(BACKOFF_TASK, ExistingWorkPolicy.REPLACE, retryRequest)
+                }
+                return Result.success()
+            }
+            MmkvManager.encodeSettings(AppConfig.PREF_GEO_CONSECUTIVE_FAILURES, 0)
+            workManager.cancelUniqueWork(BACKOFF_TASK)
+            return Result.success()
         }
+    }
+}
+
+internal fun parseSha256Hex(raw: String?): String? {
+    if (raw.isNullOrBlank()) return null
+    val match = Regex("""\b([0-9a-fA-F]{64})\b""").find(raw) ?: return null
+    return match.groupValues[1].lowercase()
+}
+
+internal fun sha256Of(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(8192)
+    file.inputStream().use { input ->
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            digest.update(buffer, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+internal fun geoRetryBackoffMinutes(consecutiveFailures: Int): Long = when {
+    consecutiveFailures <= 1 -> 30L
+    consecutiveFailures == 2 -> 60L
+    consecutiveFailures == 3 -> 120L
+    consecutiveFailures == 4 -> 240L
+    else -> 360L
+}
+
+internal fun commitStagedPair(staged: List<Pair<File, File>>): Boolean {
+    if (staged.isEmpty()) return true
+    if (staged.any { (temp, _) -> !temp.exists() }) {
+        staged.forEach { (temp, _) -> temp.delete() }
+        return false
+    }
+    val backups = mutableListOf<Pair<File, File>>()
+    val committed = mutableListOf<File>()
+    try {
+        for ((temp, target) in staged) {
+            if (target.exists()) {
+                val backup = File(target.parentFile, "${target.name}.${UUID.randomUUID()}.bak")
+                if (!target.renameTo(backup)) {
+                    throw IllegalStateException("Failed to back up ${target.name}")
+                }
+                backups.add(backup to target)
+            }
+            if (!temp.renameTo(target)) {
+                throw IllegalStateException("Failed to commit ${target.name}")
+            }
+            committed.add(target)
+        }
+        backups.forEach { (backup, _) -> backup.delete() }
+        return true
+    } catch (_: Exception) {
+        committed.forEach { it.delete() }
+        backups.forEach { (backup, target) ->
+            if (!target.exists()) backup.renameTo(target)
+            backup.delete()
+        }
+        staged.forEach { (temp, _) -> temp.delete() }
+        return false
     }
 }

@@ -156,6 +156,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
 
     override fun onResume() {
         super.onResume()
+        mainViewModel.refreshNetworkKind()
         ensureActiveSubscription()
         refreshServerList()
         WidgetProvider.refresh(ownerActivity)
@@ -717,7 +718,10 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
     private fun refreshActiveSubscription() {
         val subId = mainViewModel.subscriptionId
         val subItem = MmkvManager.decodeSubscription(subId) ?: return
-        if (!mainViewModel.beginSubscriptionRefresh(subId)) return
+        if (!mainViewModel.beginSubscriptionRefresh(subId)) {
+            ownerActivity.toast(R.string.toast_sub_refresh_in_progress)
+            return
+        }
         lifecycleScope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
@@ -768,6 +772,9 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>() {
             result.successCount > 0 -> {
                 view?.let { ViewCompat.performHapticFeedback(it, HapticFeedbackConstantsCompat.CONFIRM) }
                 ownerActivity.toastSuccess(getString(R.string.title_update_config_count, result.configCount))
+            }
+            result.alreadyInProgress -> {
+                ownerActivity.toast(R.string.toast_sub_refresh_in_progress)
             }
             result.failureCount > 0 -> {
                 view?.let { ViewCompat.performHapticFeedback(it, HapticFeedbackConstantsCompat.REJECT) }

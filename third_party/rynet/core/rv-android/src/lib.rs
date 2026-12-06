@@ -6,7 +6,8 @@ mod local_proxy;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -22,8 +23,8 @@ use tokio::sync::{oneshot, watch};
 pub const TUN_V4: (Ipv4Addr, Ipv4Addr) = (Ipv4Addr::new(172, 19, 0, 1), Ipv4Addr::new(172, 19, 0, 2));
 
 struct Core {
-    stop: Option<oneshot::Sender<()>>,
-    thread: Option<JoinHandle<()>>,
+    stop: Mutex<Option<oneshot::Sender<()>>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
     network: watch::Sender<u64>,
     started: Instant,
     system_dns: rv_core::engine::SystemDns,
@@ -32,6 +33,57 @@ struct Core {
     stopping: Arc<std::sync::atomic::AtomicBool>,
     reconf: tokio::sync::mpsc::UnboundedSender<Reconf>,
     resolve: Resolver,
+}
+
+struct HandleTable<T> {
+    next_id: AtomicI64,
+    entries: RwLock<HashMap<jlong, Arc<T>>>,
+}
+
+impl<T> HandleTable<T> {
+    fn new() -> Self {
+        Self {
+            next_id: AtomicI64::new(1),
+            entries: RwLock::new(HashMap::new()),
+        }
+    }
+
+    fn insert(&self, value: T) -> jlong {
+        let value = Arc::new(value);
+        let mut map = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            if id <= 0 || map.contains_key(&id) {
+                continue;
+            }
+            map.insert(id, value);
+            return id;
+        }
+    }
+
+    fn get(&self, id: jlong) -> Option<Arc<T>> {
+        if id <= 0 {
+            return None;
+        }
+        self.entries.read().unwrap_or_else(|e| e.into_inner()).get(&id).cloned()
+    }
+
+    fn remove(&self, id: jlong) -> Option<Arc<T>> {
+        if id <= 0 {
+            return None;
+        }
+        self.entries.write().unwrap_or_else(|e| e.into_inner()).remove(&id)
+    }
+}
+
+fn cores() -> &'static HandleTable<Core> {
+    static CORES: OnceLock<HandleTable<Core>> = OnceLock::new();
+    CORES.get_or_init(HandleTable::new)
+}
+
+fn resolvers() -> &'static HandleTable<Resolver> {
+    static RESOLVERS: OnceLock<HandleTable<Resolver>> = OnceLock::new();
+    RESOLVERS.get_or_init(HandleTable::new)
 }
 
 struct Prepared {
@@ -126,7 +178,7 @@ fn start(
     mtu: jint,
     geo_dir: &str,
     options: &str,
-) -> Result<Box<Core>, String> {
+) -> Result<Core, String> {
     let protect = make_protect(env, service)?;
     rv_stats::on_keepalive(make_keepalive(env, service).ok());
     let opts_json: serde_json::Value = serde_json::from_str(options).unwrap_or_default();
@@ -286,9 +338,9 @@ fn start(
         })
         .map_err(|e| e.to_string())?;
     let tid = ready_rx.recv().map_err(|_| "core thread died".to_string())??;
-    Ok(Box::new(Core {
-        stop: Some(stop_tx),
-        thread: Some(thread),
+    Ok(Core {
+        stop: Mutex::new(Some(stop_tx)),
+        thread: Mutex::new(Some(thread)),
         network: net_tx,
         started: Instant::now(),
         system_dns,
@@ -297,7 +349,7 @@ fn start(
         stopping,
         reconf: reconf_tx,
         resolve: resolve_tx,
-    }))
+    })
 }
 
 fn make_protect(env: &mut JNIEnv, service: &JObject) -> Result<rv_net::Protect, String> {
@@ -337,10 +389,8 @@ fn make_failing(env: &mut JNIEnv, service: &JObject) -> Result<rv_core::engine::
     Ok(Arc::new(move || call_service(&vm, &svc, "onServerFailing", "()V", &[])))
 }
 
-fn make_keepalive(env: &mut JNIEnv, service: &JObject) -> Result<Arc<dyn Fn(bool) + Send + Sync>, String> {
-    let vm = env.get_java_vm().map_err(|e| e.to_string())?;
-    let svc = env.new_global_ref(service).map_err(|e| e.to_string())?;
-    Ok(Arc::new(move |on| call_service(&vm, &svc, "onKeepAlive", "(Z)V", &[on.into()])))
+fn make_keepalive(_env: &mut JNIEnv, _service: &JObject) -> Result<Arc<dyn Fn(bool) + Send + Sync>, String> {
+    Ok(Arc::new(|_| {}))
 }
 
 fn make_owner(env: &mut JNIEnv, service: &JObject) -> Result<rv_core::engine::Owner, String> {
@@ -792,7 +842,7 @@ pub extern "system" fn Java_dev_yzewe_rynet_core_Native_start<'l>(
     drop(config);
     purge();
     match r {
-        Ok(core) => Box::into_raw(core) as jlong,
+        Ok(core) => cores().insert(core),
         Err(e) => {
             throw(&mut env, &e);
             0
@@ -815,15 +865,14 @@ pub extern "system" fn Java_dev_yzewe_rynet_core_Native_setEnglish(_env: JNIEnv,
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yzewe_rynet_core_Native_stop(_env: JNIEnv, _cls: JClass, handle: jlong) {
-    if handle == 0 {
+    let Some(core) = cores().remove(handle) else {
         return;
-    }
-    let mut core = unsafe { Box::from_raw(handle as *mut Core) };
+    };
     core.stopping.store(true, std::sync::atomic::Ordering::SeqCst);
-    if let Some(s) = core.stop.take() {
+    if let Some(s) = core.stop.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = s.send(());
     }
-    if let Some(t) = core.thread.take() {
+    if let Some(t) = core.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = t.join();
     }
     rv_stats::on_keepalive(None);
@@ -842,6 +891,7 @@ pub extern "system" fn Java_dev_yzewe_rynet_core_Native_stop(_env: JNIEnv, _cls:
         t.dns,
     );
     journal::flush();
+    rv_core::dns::fake::flush();
 }
 
 #[derive(Clone, Copy, Default)]
@@ -869,10 +919,7 @@ static PREV: std::sync::Mutex<Option<Totals>> = std::sync::Mutex::new(None);
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yzewe_rynet_core_Native_coreTid(_env: JNIEnv, _cls: JClass, handle: jlong) -> jint {
-    if handle == 0 {
-        return 0;
-    }
-    unsafe { &*(handle as *const Core) }.tid
+    cores().get(handle).map_or(0, |c| c.tid)
 }
 
 #[unsafe(no_mangle)]
@@ -882,10 +929,9 @@ pub extern "system" fn Java_dev_yzewe_rynet_core_Native_networkChanged<'l>(
     handle: jlong,
     dns: JString<'l>,
 ) {
-    if handle == 0 {
+    let Some(core) = cores().get(handle) else {
         return;
-    }
-    let core = unsafe { &*(handle as *const Core) };
+    };
     let dns = jstr(&mut env, &dns);
     set_system_dns(&core.system_dns, &serde_json::from_str(&dns).unwrap_or_default());
     rv_net::forget_lookups();
@@ -909,6 +955,7 @@ fn set_system_dns(to: &rv_core::engine::SystemDns, list: &serde_json::Value) {
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yzewe_rynet_core_Native_flushLog(_env: JNIEnv, _cls: JClass) {
     journal::flush();
+    rv_core::dns::fake::flush();
 }
 
 #[unsafe(no_mangle)]
@@ -949,11 +996,10 @@ pub extern "system" fn Java_dev_yzewe_rynet_core_Native_reconfigure<'l>(
     geo_dir: JString<'l>,
     options: JString<'l>,
 ) {
-    if handle == 0 {
+    let Some(core) = cores().get(handle) else {
         throw(&mut env, "core is not running");
         return;
-    }
-    let core = unsafe { &*(handle as *const Core) };
+    };
     let (config, profile, hosts) = (jstr(&mut env, &config), jstr(&mut env, &profile), jstr(&mut env, &hosts));
     let (geo_dir, options) = (jstr(&mut env, &geo_dir), jstr(&mut env, &options));
     let r = prepare(&mut env, &service, &config, &profile, &hosts, &geo_dir, &options, &core.system_dns).and_then(|prepared| {
@@ -970,11 +1016,7 @@ pub extern "system" fn Java_dev_yzewe_rynet_core_Native_reconfigure<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yzewe_rynet_core_Native_resolver(_env: JNIEnv, _cls: JClass, handle: jlong) -> jlong {
-    if handle == 0 {
-        return 0;
-    }
-    let core = unsafe { &*(handle as *const Core) };
-    Box::into_raw(Box::new(core.resolve.clone())) as jlong
+    cores().get(handle).map_or(0, |c| resolvers().insert(c.resolve.clone()))
 }
 
 #[unsafe(no_mangle)]
@@ -984,10 +1026,9 @@ pub extern "system" fn Java_dev_yzewe_rynet_core_Native_resolve<'l>(
     resolver: jlong,
     name: JString<'l>,
 ) -> jni::sys::jstring {
-    if resolver == 0 {
+    let Some(tx) = resolvers().get(resolver) else {
         return std::ptr::null_mut();
-    }
-    let tx = unsafe { &*(resolver as *const Resolver) };
+    };
     let name = jstr(&mut env, &name);
     let (reply, rx) = std::sync::mpsc::channel();
     let ip = tx.send(Resolve { name, reply }).ok().and_then(|_| rx.recv_timeout(std::time::Duration::from_secs(10)).ok().flatten());
@@ -999,9 +1040,7 @@ pub extern "system" fn Java_dev_yzewe_rynet_core_Native_resolve<'l>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_yzewe_rynet_core_Native_freeResolver(_env: JNIEnv, _cls: JClass, resolver: jlong) {
-    if resolver != 0 {
-        drop(unsafe { Box::from_raw(resolver as *mut Resolver) });
-    }
+    let _ = resolvers().remove(resolver);
 }
 
 #[unsafe(no_mangle)]
@@ -1082,6 +1121,33 @@ pub extern "system" fn Java_dev_yzewe_rynet_core_Native_routing<'l>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handle_table_prevents_double_remove_and_handles_concurrency() {
+        let table = Arc::new(HandleTable::new());
+        assert!(table.get(0).is_none());
+        assert!(table.remove(0).is_none());
+
+        let h1 = table.insert(42usize);
+        let h2 = table.insert(99usize);
+        assert!(h1 > 0 && h2 > 0 && h1 != h2);
+        assert_eq!(*table.get(h1).unwrap(), 42);
+        assert_eq!(*table.remove(h1).unwrap(), 42);
+        assert!(table.remove(h1).is_none());
+        assert!(table.get(h1).is_none());
+
+        let reader_table = Arc::clone(&table);
+        let t1 = std::thread::spawn(move || {
+            for _ in 0..200 {
+                let _ = reader_table.get(h2);
+            }
+        });
+        let remover_table = Arc::clone(&table);
+        let t2 = std::thread::spawn(move || remover_table.remove(h2));
+        t1.join().unwrap();
+        assert_eq!(*t2.join().unwrap().unwrap(), 99);
+        assert!(table.get(h2).is_none());
+    }
 
     #[tokio::test]
     async fn ping_cancel_hits_only_pings_started_before_it() {

@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Records one [SessionLogStore] session per connection, in the VPN daemon: from core start to
@@ -21,6 +22,7 @@ import java.util.concurrent.TimeUnit
 object SessionLogRecorder {
 
     private const val FLUSH_EVERY_MS = 3_000L
+    private const val HEARTBEAT_MIN_GAP_MS = 5 * 60_000L
     private const val LOGCAT_TAGS = "GoLog,${AppConfig.ANG_PACKAGE},AndroidRuntime,System.err"
 
     private class Active(
@@ -30,6 +32,7 @@ object SessionLogRecorder {
         val reader: Thread,
         val flusher: ScheduledExecutorService,
         val pending: ConcurrentLinkedQueue<String> = ConcurrentLinkedQueue(),
+        val flushScheduled: AtomicBoolean = AtomicBoolean(false),
     )
 
     @Volatile
@@ -50,18 +53,47 @@ object SessionLogRecorder {
                 .redirectErrorStream(true)
                 .start()
             val pending = ConcurrentLinkedQueue<String>()
+            val flusher = Executors.newSingleThreadScheduledExecutor()
+            lateinit var state: Active
             val reader = Thread({
                 runCatching {
-                    process.inputStream.bufferedReader().forEachLine { pending.add(it) }
+                    process.inputStream.bufferedReader().forEachLine { line ->
+                        // logcat prints a separator line per buffer; it isn't a record.
+                        if (line.startsWith("--------- ")) return@forEachLine
+                        pending.add(line)
+                        scheduleFlush(state)
+                    }
                 }
             }, "SessionLogReader").apply { isDaemon = true }
-            val flusher = Executors.newSingleThreadScheduledExecutor()
-            val state = Active(app, session, process, reader, flusher, pending)
+            state = Active(app, session, process, reader, flusher, pending)
             active = state
             reader.start()
-            flusher.scheduleWithFixedDelay({ flush(state) }, FLUSH_EVERY_MS, FLUSH_EVERY_MS, TimeUnit.MILLISECONDS)
         } catch (e: Exception) {
             LogUtil.w(AppConfig.TAG, "SessionLogRecorder: could not start: ${e.message}")
+        }
+    }
+
+    private fun scheduleFlush(state: Active) {
+        if (!state.flushScheduled.compareAndSet(false, true)) return
+        runCatching {
+            state.flusher.schedule({
+                state.flushScheduled.set(false)
+                flush(state)
+            }, FLUSH_EVERY_MS, TimeUnit.MILLISECONDS)
+        }.onFailure { state.flushScheduled.set(false) }
+    }
+
+    fun onScreenOff() {
+        val state = active ?: return
+        runCatching {
+            state.flusher.execute {
+                flush(state)
+                val now = System.currentTimeMillis()
+                if (now - state.session.lastSeenAt >= HEARTBEAT_MIN_GAP_MS) {
+                    state.session.lastSeenAt = now
+                    SessionLogStore.save(state.context, state.session)
+                }
+            }
         }
     }
 
@@ -79,7 +111,9 @@ object SessionLogRecorder {
             Thread.sleep(300)
             state.process.destroy()
             flush(state)
-            state.session.endedAt = System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            state.session.endedAt = now
+            state.session.lastSeenAt = now
             SessionLogStore.save(state.context, state.session)
         }, "SessionLogFinish").start()
     }
@@ -89,10 +123,10 @@ object SessionLogRecorder {
         val batch = ArrayList<String>()
         while (true) {
             val line = state.pending.poll() ?: break
-            // logcat prints a separator line per buffer; it isn't a record.
             if (line.startsWith("--------- ")) continue
             if (session.records + batch.size < SessionLogStore.MAX_LINES_PER_SESSION) batch.add(line)
         }
+        if (batch.isEmpty()) return
         SessionLogStore.append(state.context, session.id, batch)
         session.records += batch.size
         session.lastSeenAt = System.currentTimeMillis()

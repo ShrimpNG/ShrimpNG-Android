@@ -5,9 +5,11 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import com.google.gson.JsonArray
 import com.google.gson.JsonPrimitive
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.dto.OutboundTrafficStat
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.JsonUtil
@@ -35,6 +37,73 @@ import org.json.JSONObject
  * What it does not have, and why [CoreEngine] keeps Xray for those cases: WireGuard, Hysteria 1,
  * and the per-app inbound ports the root-mode firewall tells apps apart by.
  */
+internal data class PreparedRynetConfig(
+    val json: String,
+    val hasProcessRules: Boolean,
+    val droppedRules: Int = 0,
+)
+
+internal fun prepareRynetConfig(
+    content: String,
+    profile: String,
+    resolveUid: ((Int) -> List<String>?)?,
+): PreparedRynetConfig {
+    val json = JsonUtil.parseString(content) ?: return PreparedRynetConfig(content, false)
+    json.addProperty("remarks", profile)
+    val rules = json.getAsJsonObject("routing")?.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray
+    var hasProcessRules = false
+    var droppedRules = 0
+    if (rules != null) {
+        val kept = JsonArray()
+        rules.forEach { rule ->
+            val obj = rule.takeIf { it.isJsonObject }?.asJsonObject
+            val process = obj?.get("process")?.takeIf { it.isJsonArray }?.asJsonArray
+            if (obj == null || process == null) {
+                kept.add(rule)
+                return@forEach
+            }
+            hasProcessRules = true
+            if (resolveUid == null) {
+                kept.add(rule)
+                return@forEach
+            }
+            val names = JsonArray()
+            process.forEach { p ->
+                val text = p.takeIf { it.isJsonPrimitive }?.asString ?: return@forEach
+                val uid = text.toIntOrNull()
+                if (uid == null) {
+                    names.add(text)
+                } else {
+                    resolveUid(uid)?.forEach { names.add(JsonPrimitive(it)) }
+                }
+            }
+            if (names.size() == 0) {
+                droppedRules++
+                return@forEach
+            }
+            obj.add("process", names)
+            kept.add(obj)
+        }
+        if (resolveUid != null) json.getAsJsonObject("routing").add("rules", kept)
+    }
+    return PreparedRynetConfig(JsonUtil.toJson(json), hasProcessRules, droppedRules)
+}
+
+internal fun shouldEnableFakeDns(localDnsEnabled: Boolean, fakeDnsEnabled: Boolean): Boolean =
+    localDnsEnabled && fakeDnsEnabled
+
+internal fun computeRynetTrafficDelta(
+    generation: Long,
+    up: Long,
+    down: Long,
+    lastGeneration: Long,
+    lastUp: Long,
+    lastDown: Long,
+): Pair<Long, Long> {
+    val (dUp, dDown) = if (generation != lastGeneration) up to down else (up - lastUp) to (down - lastDown)
+    return dUp.coerceAtLeast(0L) to dDown.coerceAtLeast(0L)
+}
+
 object RynetCore {
     /** The tun addresses the core's stack is built for (rv-android `TUN_V4`, and its v6 pair). */
     const val TUN_V4 = "172.19.0.1"
@@ -80,7 +149,10 @@ object RynetCore {
     @Volatile
     private var running: Started? = null
 
-    private class Started(val service: Service, val config: String, val options: String)
+    private class Started(val service: Service, val config: String, val options: String, val proxy: Boolean)
+
+    @Volatile
+    private var preparedCache: Pair<String, PreparedRynetConfig>? = null
 
     private var rootsSet = false
     private var stats: MappedByteBuffer? = null
@@ -132,9 +204,27 @@ object RynetCore {
             error("ryNet did not start")
         }
         handle = h
-        running = Started(service, config, options)
+        running = Started(service, config, options, proxy)
         lastGeneration = -1L
+        setQuiet(service.getSystemService(PowerManager::class.java)?.isInteractive == false)
         LogUtil.i(AppConfig.TAG, "ryNet: started")
+    }
+
+    @Synchronized
+    fun reconfigure(service: Service, content: String) {
+        val h = handle
+        val prev = running
+        check(h != 0L && prev != null) { "ryNet is not running" }
+        val config = prepare(content, service)
+        RynetGeo.prepare(service, config)
+        val options = options(service, prev.proxy)
+        try {
+            Native.reconfigure(service, h, config, PROFILE, "", RynetGeo.dir(service).path, options)
+        } catch (t: Throwable) {
+            throw IllegalStateException(t.message?.takeUnless { it.isBlank() } ?: t.javaClass.simpleName, t)
+        }
+        running = Started(service, config, options, prev.proxy)
+        LogUtil.i(AppConfig.TAG, "ryNet: reconfigured in place")
     }
 
     @Synchronized
@@ -143,6 +233,8 @@ object RynetCore {
         if (h == 0L) return
         handle = 0L
         running = null
+        runCatching { Native.setQuiet(false) }
+        preparedCache = null
         try {
             Native.stop(h)
         } catch (t: Throwable) {
@@ -151,14 +243,32 @@ object RynetCore {
         LogUtil.i(AppConfig.TAG, "ryNet: stopped")
     }
 
+    fun setQuiet(quiet: Boolean) {
+        if (!isRunning) return
+        try {
+            Native.setQuiet(quiet)
+        } catch (t: Throwable) {
+            LogUtil.w(AppConfig.TAG, "ryNet: setQuiet($quiet) failed: ${t.message}")
+        }
+    }
+
     /** The underlying network changed: the core drops its pooled connections and takes the new DNS. */
     fun networkChanged(context: Context, network: Network?) {
-        val h = handle
-        if (h == 0L) return
-        try {
-            Native.networkChanged(h, JSONArray(systemDns(context, network)).toString())
+        if (!isRunning) return
+        val dnsJson = try {
+            JSONArray(systemDns(context, network)).toString()
         } catch (t: Throwable) {
-            LogUtil.w(AppConfig.TAG, "ryNet: network change not delivered: ${t.message}")
+            LogUtil.w(AppConfig.TAG, "ryNet: system DNS lookup failed: ${t.message}")
+            return
+        }
+        synchronized(this) {
+            val h = handle
+            if (h == 0L) return
+            try {
+                Native.networkChanged(h, dnsJson)
+            } catch (t: Throwable) {
+                LogUtil.w(AppConfig.TAG, "ryNet: network change not delivered: ${t.message}")
+            }
         }
     }
 
@@ -185,18 +295,34 @@ object RynetCore {
      * whole tunnel, so everything is reported as proxy traffic.
      */
     @Synchronized
+    fun queryTrafficStats(): List<OutboundTrafficStat> {
+        val buf = statsBuffer() ?: return emptyList()
+        val generation = buf.getLong(SLOT_GENERATION * 8)
+        val up = buf.getLong(SLOT_UP * 8)
+        val down = buf.getLong(SLOT_DOWN * 8)
+        val (dUp, dDown) = computeRynetTrafficDelta(generation, up, down, lastGeneration, lastUp, lastDown)
+        lastGeneration = generation
+        lastUp = up
+        lastDown = down
+        if (dUp == 0L && dDown == 0L) return emptyList()
+        return listOf(
+            OutboundTrafficStat(AppConfig.TAG_PROXY, AppConfig.UPLINK, dUp),
+            OutboundTrafficStat(AppConfig.TAG_PROXY, AppConfig.DOWNLINK, dDown),
+        )
+    }
+
+    @Synchronized
     fun queryTraffic(): String {
         val buf = statsBuffer() ?: return ""
         val generation = buf.getLong(SLOT_GENERATION * 8)
         val up = buf.getLong(SLOT_UP * 8)
         val down = buf.getLong(SLOT_DOWN * 8)
-        // A restart resets the counters; the first reading after one is all new.
-        val (dUp, dDown) = if (generation != lastGeneration) up to down else (up - lastUp) to (down - lastDown)
+        val (dUp, dDown) = computeRynetTrafficDelta(generation, up, down, lastGeneration, lastUp, lastDown)
         lastGeneration = generation
         lastUp = up
         lastDown = down
-        return "${AppConfig.TAG_PROXY},${AppConfig.UPLINK},${dUp.coerceAtLeast(0)};" +
-            "${AppConfig.TAG_PROXY},${AppConfig.DOWNLINK},${dDown.coerceAtLeast(0)};"
+        return "${AppConfig.TAG_PROXY},${AppConfig.UPLINK},$dUp;" +
+            "${AppConfig.TAG_PROXY},${AppConfig.DOWNLINK},$dDown;"
     }
 
     private fun statsFile(context: Context) = File(context.filesDir, "rynet.stats")
@@ -225,39 +351,23 @@ object RynetCore {
      * app would block every app.
      */
     private fun prepare(content: String, context: Context?): String {
-        val json = JsonUtil.parseString(content) ?: return content
-        json.addProperty("remarks", PROFILE)
-        if (context != null) {
-            val pm = context.packageManager
-            val rules = json.getAsJsonObject("routing")?.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray
-            val kept = JsonArray()
-            rules?.forEach { rule ->
-                val obj = rule.takeIf { it.isJsonObject }?.asJsonObject
-                val process = obj?.get("process")?.takeIf { it.isJsonArray }?.asJsonArray
-                if (obj == null || process == null) {
-                    kept.add(rule)
-                    return@forEach
-                }
-                val names = JsonArray()
-                process.forEach { p ->
-                    val text = p.takeIf { it.isJsonPrimitive }?.asString ?: return@forEach
-                    val uid = text.toIntOrNull()
-                    if (uid == null) {
-                        names.add(text)
-                    } else {
-                        pm.getPackagesForUid(uid)?.forEach { names.add(JsonPrimitive(it)) }
-                    }
-                }
-                if (names.size() == 0) {
-                    LogUtil.w(AppConfig.TAG, "ryNet: dropping a per-app rule, none of its apps is installed")
-                    return@forEach
-                }
-                obj.add("process", names)
-                kept.add(obj)
-            }
-            if (rules != null) json.getAsJsonObject("routing").add("rules", kept)
+        val cached = preparedCache
+        if (cached != null && cached.first == content && (context == null || !cached.second.hasProcessRules)) {
+            return cached.second.json
         }
-        return JsonUtil.toJson(json)
+        val pm = context?.packageManager
+        val prepared = prepareRynetConfig(
+            content = content,
+            profile = PROFILE,
+            resolveUid = pm?.let { mgr -> { uid -> mgr.getPackagesForUid(uid)?.toList() } },
+        )
+        repeat(prepared.droppedRules) {
+            LogUtil.w(AppConfig.TAG, "ryNet: dropping a per-app rule, none of its apps is installed")
+        }
+        if (context == null || !prepared.hasProcessRules) {
+            preparedCache = content to prepared
+        }
+        return prepared.json
     }
 
     private fun options(service: Context, proxy: Boolean): String = JSONObject().apply {
@@ -265,14 +375,16 @@ object RynetCore {
         put("routingMode", "subscription")
         put("serverDns", "auto")
         put("statsPath", statsFile(service).path)
-        put("fakeDnsPath", File(service.filesDir, "rynet.fakedns").path)
+        val fakeDns = shouldEnableFakeDns(
+            MmkvManager.decodeSettingsBool(AppConfig.PREF_LOCAL_DNS_ENABLED, false),
+            MmkvManager.decodeSettingsBool(AppConfig.PREF_FAKE_DNS_ENABLED, false),
+        )
+        if (fakeDns) {
+            put("fakeDnsPath", File(service.filesDir, "rynet.fakedns").path)
+        }
         put("systemDns", JSONArray(systemDns(service, null)))
         put("ipv4Only", !MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED, false))
-        put(
-            "fakeDns",
-            MmkvManager.decodeSettingsBool(AppConfig.PREF_LOCAL_DNS_ENABLED, false) &&
-                MmkvManager.decodeSettingsBool(AppConfig.PREF_FAKE_DNS_ENABLED, false)
-        )
+        put("fakeDns", fakeDns)
         if (proxy) {
             // What Xray's SOCKS inbound gets from the same settings (CoreConfigManager.configureInbounds).
             put("proxyPort", SettingsManager.getSocksPort())

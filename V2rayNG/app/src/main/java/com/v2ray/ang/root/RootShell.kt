@@ -3,6 +3,7 @@ package com.v2ray.ang.root
 import android.content.Context
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.util.LogUtil
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -15,6 +16,8 @@ import java.util.concurrent.TimeUnit
  */
 object RootShell {
 
+    private const val MAX_OUTPUT_BYTES = 1024 * 1024
+
     data class Result(val code: Int, val output: String) {
         val success: Boolean get() = code == 0
     }
@@ -24,31 +27,61 @@ object RootShell {
         val dir = File(context.filesDir, AppConfig.ROOT_RUNTIME_DIR).apply { mkdirs() }
         val file = File(dir, name).apply {
             writeText(script)
-            setExecutable(true, false)
+            setExecutable(true, true)
         }
         return exec("sh ${file.absolutePath}")
     }
 
     fun exec(command: String, timeoutSeconds: Long = 30): Result {
         return try {
-            val process = ProcessBuilder("su", "-c", command)
-                .redirectErrorStream(true)
-                .start()
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroy()
-                LogUtil.e(AppConfig.TAG, "RootShell: timed out: $command")
-                return Result(-1, output)
-            }
-            val result = Result(process.exitValue(), output)
-            if (!result.success) {
-                LogUtil.w(AppConfig.TAG, "RootShell: '$command' exited ${result.code}: ${output.trim()}")
+            val result = runProcess(listOf("su", "-c", command), timeoutSeconds)
+            if (result.code == -1) {
+                LogUtil.e(AppConfig.TAG, "RootShell: timed out or failed: $command")
+            } else if (!result.success) {
+                LogUtil.w(AppConfig.TAG, "RootShell: '$command' exited ${result.code}: ${result.output.trim()}")
             }
             result
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "RootShell: failed to run '$command'", e)
             Result(-1, e.message ?: e.javaClass.simpleName)
         }
+    }
+
+    internal fun runProcess(command: List<String>, timeoutSeconds: Long = 30): Result {
+        val process = ProcessBuilder(command)
+            .redirectErrorStream(true)
+            .start()
+        val buffer = ByteArrayOutputStream()
+        val reader = Thread({
+            val chunk = ByteArray(8192)
+            try {
+                process.inputStream.use { input ->
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read <= 0) break
+                        val remaining = MAX_OUTPUT_BYTES - buffer.size()
+                        if (remaining > 0) {
+                            buffer.write(chunk, 0, minOf(read, remaining))
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }, "rootshell-reader").apply {
+            isDaemon = true
+            start()
+        }
+
+        val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            runCatching { process.inputStream.close() }
+            reader.join(1_000)
+            return Result(-1, buffer.toString(Charsets.UTF_8.name()))
+        }
+
+        reader.join(2_000)
+        runCatching { process.inputStream.close() }
+        return Result(process.exitValue(), buffer.toString(Charsets.UTF_8.name()))
     }
 }

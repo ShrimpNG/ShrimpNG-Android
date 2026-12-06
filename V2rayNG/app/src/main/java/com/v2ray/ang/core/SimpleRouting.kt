@@ -2,8 +2,30 @@ package com.v2ray.ang.core
 
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.V2rayConfig.RoutingBean.RulesBean
+import com.v2ray.ang.util.FirewallTunnelSelection
 
 internal object SimpleRouting {
+    fun tunneledPackages(
+        packages: List<String>,
+        installed: Set<String>,
+        vpnMode: Boolean,
+        perAppEnabled: Boolean,
+        bypassApps: Boolean,
+        selectedApps: Set<String>,
+        firewallApps: Set<String>,
+        selfPackage: String,
+    ): List<String> {
+        val present = packages.filter { it in installed }
+        if (present.isEmpty() || !vpnMode || !perAppEnabled || selectedApps.isEmpty()) return present
+        if (bypassApps) {
+            val disallowed = FirewallTunnelSelection.disallowedVpnApps(selectedApps, firewallApps, installed, selfPackage)
+            return present.filterNot { it in disallowed }
+        }
+        val allowed = (FirewallTunnelSelection.apply(selectedApps, bypassMode = false, firewallApps) - selfPackage)
+            .filterTo(HashSet()) { it in installed }
+        return if (allowed.isEmpty()) present else present.filter { it in allowed }
+    }
+
     fun ruAppRule(form: RuleProcess.Form, packages: List<String>, resolveUids: (List<String>) -> List<String>): RulesBean? =
         when (form) {
             RuleProcess.Form.NAMES -> packages

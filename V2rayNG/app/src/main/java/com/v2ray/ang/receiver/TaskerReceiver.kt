@@ -6,7 +6,13 @@ import android.content.Intent
 import android.text.TextUtils
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.core.CoreServiceManager
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.util.LogUtil
+
+internal const val ACTION_TASKER_FIRE_SETTING = "com.twofortyfouram.locale.intent.action.FIRE_SETTING"
+
+internal fun shouldHandleTaskerBroadcast(action: String?, enabled: Boolean): Boolean =
+    enabled && action == ACTION_TASKER_FIRE_SETTING
 
 class TaskerReceiver : BroadcastReceiver() {
 
@@ -19,6 +25,9 @@ class TaskerReceiver : BroadcastReceiver() {
      * @param intent The Intent being received.
      */
     override fun onReceive(context: Context, intent: Intent?) {
+        if (!shouldHandleTaskerBroadcast(intent?.action, MmkvManager.decodeSettingsBool(AppConfig.PREF_TASKER_ENABLED, false))) {
+            return
+        }
         try {
             val bundle = intent?.getBundleExtra(AppConfig.TASKER_EXTRA_BUNDLE)
             val switch = bundle?.getBoolean(AppConfig.TASKER_EXTRA_BUNDLE_SWITCH, false)

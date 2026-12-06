@@ -38,6 +38,7 @@ object AppConfig {
     const val PREF_VPN_BYPASS_LAN = "pref_vpn_bypass_lan"
     const val PREF_VPN_INTERFACE_ADDRESS_CONFIG_INDEX = "pref_vpn_interface_address_config_index"
     const val PREF_VPN_MTU = "pref_vpn_mtu"
+    const val PREF_VPN_MTU_DEFAULT_MIGRATED = "pref_vpn_mtu_default_migrated"
     const val PREF_ROUTING_DOMAIN_STRATEGY = "pref_routing_domain_strategy"
     const val PREF_ROUTING_RULESET = "pref_routing_ruleset"
 
@@ -170,11 +171,14 @@ object AppConfig {
     const val PREF_UPDATE_NOTIFIED = "pref_update_notified"
     /** Set by the VPN process while the core runs, cleared on a stop; survives the process being killed. */
     const val PREF_CORE_ACTIVE = "pref_core_active"
+    const val PREF_XUDP_BASE_KEY = "pref_xudp_base_key"
     const val PREF_GEO_FILES_SOURCES = "pref_geo_files_sources"
     const val PREF_GEO_AUTO_UPDATE = "pref_geo_auto_update"
     const val PREF_GEO_LAST_UPDATE = "pref_geo_last_update"
     const val PREF_GEO_LAST_REPAIR = "pref_geo_last_repair"
     const val PREF_GEO_CODES_IN_USE = "pref_geo_codes_in_use"
+    const val PREF_GEO_CONSECUTIVE_FAILURES = "pref_geo_consecutive_failures"
+    const val PREF_GEO_VALIDATORS = "pref_geo_validators"
     const val PREF_USE_HEV_TUNNEL = "pref_use_hev_tunnel_v2"
     const val PREF_HEV_TUNNEL_RW_TIMEOUT = "pref_hev_tunnel_rw_timeout_v2"
     const val PREF_AUTO_REMOVE_INVALID_AFTER_TEST = "pref_auto_remove_invalid_after_test"
@@ -183,6 +187,7 @@ object AppConfig {
     /** How the server list measures latency: "http" (through the server), "tcp" or "tls" (direct). */
     const val PREF_PING_METHOD = "pref_ping_method"
     const val PREF_SEND_HWID_ENABLED = "pref_send_hwid_enabled"
+    const val PREF_HWID_DOMAIN_SCOPED = "pref_hwid_domain_scoped"
     const val PREF_EXPIRY_REMINDERS = "pref_expiry_reminders"
     const val PREF_CUSTOM_HWID = "pref_custom_hwid"
     const val PREF_DEVELOPER_MODE_ENABLED = "pref_developer_mode_enabled"
@@ -197,6 +202,10 @@ object AppConfig {
     const val PREF_FINGERPRINT_OVERRIDES = "pref_fingerprint_overrides"
     const val PREF_FINGERPRINT_AUTO_FALLBACK = "pref_fingerprint_auto_fallback"
     const val PREF_TUNNEL_WATCHDOG = "pref_tunnel_watchdog"
+    const val PREF_VPN_METERED = "pref_vpn_metered"
+    const val PREF_TUNNEL_WATCHDOG_FAILOVER = "pref_tunnel_watchdog_failover"
+    const val PREF_FILTER_SERVERS_BY_NETWORK = "pref_filter_servers_by_network"
+    const val PREF_AUTO_SWITCH_NETWORK_SERVER = "pref_auto_switch_network_server"
 
     /**
      * Firewall. Blocked targets are stored as package names / plain strings rather than UIDs,
@@ -224,6 +233,7 @@ object AppConfig {
     const val FIREWALL_LOG_DEFAULT_MAX_ROWS = 50_000
     const val PREF_DECOY_ENABLED = "pref_decoy_enabled"
     const val PREF_DECOY_EXPRESSION = "pref_decoy_expression"
+    const val PREF_TASKER_ENABLED = "pref_tasker_enabled"
 
     /** Cache keys. */
     const val CACHE_SUBSCRIPTION_ID = "cache_subscription_id"
@@ -349,7 +359,11 @@ object AppConfig {
 
     /** Give a good name to this, IDK*/
     const val VPN = "VPN"
-    const val VPN_MTU = 1500
+    const val VPN_MTU = 8500
+    const val VPN_MTU_LEGACY = 1500
+    const val VPN_MTU_WIREGUARD = 1420
+    const val VPN_MTU_MIN = 1280
+    const val VPN_MTU_MAX = 65535
 
     /** Root (system-wide) mode runtime constants. */
     const val ROOT_RUNTIME_DIR = "root"

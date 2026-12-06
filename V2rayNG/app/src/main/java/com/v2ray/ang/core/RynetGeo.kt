@@ -5,7 +5,10 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import java.io.File
+import java.io.RandomAccessFile
 import java.net.InetAddress
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 
 /**
  * The geo lists the ryNet core reads, cut out of the geosite.dat/geoip.dat Xray uses.
@@ -56,8 +59,10 @@ object RynetGeo {
             if (missing.isEmpty() || !dat.isFile) continue
             val started = System.currentTimeMillis()
             try {
-                val bytes = dat.readBytes()
-                val lists = if (kind == "geosite") sites(bytes, missing) else ips(bytes, missing)
+                val lists = RandomAccessFile(dat, "r").channel.use { ch ->
+                    val mapped = ch.map(FileChannel.MapMode.READ_ONLY, 0L, ch.size())
+                    if (kind == "geosite") sites(mapped, missing) else ips(mapped, missing)
+                }
                 for ((code, lines) in lists) {
                     val tmp = File(out, "$kind-$code.list.tmp")
                     tmp.writeText(lines.joinToString("\n", postfix = "\n"))
@@ -80,17 +85,20 @@ object RynetGeo {
      * domain(2) Domain{type(1), value(2), attribute(3) Attribute{key(1)}}}. A code may carry an
      * attribute filter, `cn@ads` or `cn@!ads`, as in Xray.
      */
-    fun sites(dat: ByteArray, wanted: Set<String>): Map<String, List<String>> {
+    fun sites(dat: ByteArray, wanted: Set<String>): Map<String, List<String>> =
+        sites(ByteBuffer.wrap(dat), wanted)
+
+    fun sites(dat: ByteBuffer, wanted: Set<String>): Map<String, List<String>> {
         val byBase = wanted.groupBy { it.substringBefore('@') }
         val out = HashMap<String, List<String>>()
-        Proto(dat, 0, dat.size).fields { field, wire, start, end ->
+        Proto(dat, 0, dat.limit()).fields { field, wire, start, end ->
             if (field != 1 || wire != WIRE_BYTES) return@fields true
             var code: String? = null
             val domains = ArrayList<Triple<Int, String, Set<String>>>()
             Proto(dat, start, end).fields { f, w, s, e ->
                 when {
                     f == 1 && w == WIRE_BYTES -> {
-                        val c = String(dat, s, e - s, Charsets.UTF_8).lowercase()
+                        val c = readUtf8(dat, s, e).lowercase()
                         // The code comes first: an entry nobody asked for is not read further.
                         if (c !in byBase) return@fields false
                         code = c
@@ -102,9 +110,9 @@ object RynetGeo {
                         Proto(dat, s, e).fields { g, gw, gs, ge ->
                             when {
                                 g == 1 && gw == WIRE_VARINT -> type = varint(dat, gs).toInt()
-                                g == 2 && gw == WIRE_BYTES -> value = String(dat, gs, ge - gs, Charsets.UTF_8)
+                                g == 2 && gw == WIRE_BYTES -> value = readUtf8(dat, gs, ge)
                                 g == 3 && gw == WIRE_BYTES -> Proto(dat, gs, ge).fields { k, kw, ks, ke ->
-                                    if (k == 1 && kw == WIRE_BYTES) attrs.add(String(dat, ks, ke - ks, Charsets.UTF_8).lowercase())
+                                    if (k == 1 && kw == WIRE_BYTES) attrs.add(readUtf8(dat, ks, ke).lowercase())
                                     true
                                 }
                             }
@@ -130,9 +138,12 @@ object RynetGeo {
     }
 
     /** The CIDR lists of [wanted] from a GeoIPList: entry(1) GeoIP{country_code(1), cidr(2) CIDR{ip(1), prefix(2)}, reverse_match(3)}. */
-    fun ips(dat: ByteArray, wanted: Set<String>): Map<String, List<String>> {
+    fun ips(dat: ByteArray, wanted: Set<String>): Map<String, List<String>> =
+        ips(ByteBuffer.wrap(dat), wanted)
+
+    fun ips(dat: ByteBuffer, wanted: Set<String>): Map<String, List<String>> {
         val out = HashMap<String, List<String>>()
-        Proto(dat, 0, dat.size).fields { field, wire, start, end ->
+        Proto(dat, 0, dat.limit()).fields { field, wire, start, end ->
             if (field != 1 || wire != WIRE_BYTES) return@fields true
             var code: String? = null
             var reverse = false
@@ -140,7 +151,7 @@ object RynetGeo {
             Proto(dat, start, end).fields { f, w, s, e ->
                 when {
                     f == 1 && w == WIRE_BYTES -> {
-                        val c = String(dat, s, e - s, Charsets.UTF_8).lowercase()
+                        val c = readUtf8(dat, s, e).lowercase()
                         if (c !in wanted) return@fields false
                         code = c
                     }
@@ -149,7 +160,7 @@ object RynetGeo {
                         var prefix = -1
                         Proto(dat, s, e).fields { g, gw, gs, ge ->
                             when {
-                                g == 1 && gw == WIRE_BYTES -> ip = dat.copyOfRange(gs, ge)
+                                g == 1 && gw == WIRE_BYTES -> ip = readBytes(dat, gs, ge)
                                 g == 2 && gw == WIRE_VARINT -> prefix = varint(dat, gs).toInt()
                             }
                             true
@@ -176,12 +187,29 @@ object RynetGeo {
     private const val WIRE_VARINT = 0
     private const val WIRE_BYTES = 2
 
-    private fun varint(data: ByteArray, at: Int): Long {
+    private fun readBytes(data: ByteBuffer, start: Int, end: Int): ByteArray {
+        val len = end - start
+        if (len <= 0) return ByteArray(0)
+        val out = ByteArray(len)
+        val dup = data.duplicate()
+        dup.position(start)
+        dup.get(out)
+        return out
+    }
+
+    private fun readUtf8(data: ByteBuffer, start: Int, end: Int): String {
+        val len = end - start
+        if (len <= 0) return ""
+        return String(readBytes(data, start, end), Charsets.UTF_8)
+    }
+
+    private fun varint(data: ByteBuffer, at: Int): Long {
         var pos = at
         var result = 0L
         var shift = 0
-        while (pos < data.size && shift <= 63) {
-            val b = data[pos++].toInt() and 0xFF
+        val limit = data.limit()
+        while (pos < limit && shift <= 63) {
+            val b = data.get(pos++).toInt() and 0xFF
             result = result or ((b and 0x7F).toLong() shl shift)
             if (b and 0x80 == 0) return result
             shift += 7
@@ -189,16 +217,17 @@ object RynetGeo {
         throw IllegalStateException("bad varint at $at")
     }
 
-    private fun varintLength(data: ByteArray, at: Int): Int {
+    private fun varintLength(data: ByteBuffer, at: Int): Int {
         var pos = at
-        while (pos < data.size) {
-            if (data[pos++].toInt() and 0x80 == 0) return pos - at
+        val limit = data.limit()
+        while (pos < limit) {
+            if (data.get(pos++).toInt() and 0x80 == 0) return pos - at
         }
         throw IllegalStateException("bad varint at $at")
     }
 
     /** A protobuf message in `data[start, end)`, read in place. */
-    private class Proto(private val data: ByteArray, private val start: Int, private val end: Int) {
+    private class Proto(private val data: ByteBuffer, private val start: Int, private val end: Int) {
         /**
          * Calls [visit] with (field, wire type, value start, value end) for each field until it
          * returns false. A varint's range is the varint itself; length-delimited data's, the payload.

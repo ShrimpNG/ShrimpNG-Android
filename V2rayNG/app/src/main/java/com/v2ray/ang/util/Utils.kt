@@ -1,6 +1,7 @@
 package com.v2ray.ang.util
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -8,12 +9,14 @@ import android.content.res.Configuration.UI_MODE_NIGHT_MASK
 import android.content.res.Configuration.UI_MODE_NIGHT_NO
 import android.os.Build
 import android.os.LocaleList
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.text.Editable
 import android.util.Base64
 import android.util.Patterns
-import com.v2ray.ang.dto.entities.ProfileItem
 import android.webkit.URLUtil
+import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.handler.MmkvManager
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.v2ray.ang.AppConfig
@@ -25,12 +28,16 @@ import java.net.ServerSocket
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
+import java.util.Base64 as JavaBase64
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
 object Utils {
+
+    private val xudpKeyLock = Any()
 
     private val IPV4_REGEX =
         Regex("^([01]?[0-9]?[0-9]|2[0-4][0-9]|25[0-5])\\.([01]?[0-9]?[0-9]|2[0-4][0-9]|25[0-5])\\.([01]?[0-9]?[0-9]|2[0-4][0-9]|25[0-5])\\.([01]?[0-9]?[0-9]|2[0-4][0-9]|25[0-5])$")
@@ -77,7 +84,7 @@ object Utils {
     fun getClipboard(context: Context): String {
         return try {
             val cmb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cmb.primaryClip?.getItemAt(0)?.text.toString()
+            cmb.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to get clipboard content", e)
             ""
@@ -89,11 +96,17 @@ object Utils {
      *
      * @param context The context to use.
      * @param content The text to set to the clipboard.
+     * @param sensitive Mark clipboard item sensitive on Android 13+ so it stays hidden in previews.
      */
-    fun setClipboard(context: Context, content: String) {
+    fun setClipboard(context: Context, content: String, sensitive: Boolean = false) {
         try {
             val cmb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clipData = ClipData.newPlainText(null, content)
+            if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clipData.description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
             cmb.setPrimaryClip(clipData)
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to set clipboard content", e)
@@ -487,18 +500,27 @@ object Utils {
         }
     }
 
+    internal fun generateXudpBaseKey(): String {
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        return JavaBase64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
     /**
-     * Get the device ID for XUDP base key.
+     * Get the persisted per-install key for XUDP base key.
      *
-     * @return The device ID for XUDP base key.
+     * @return The XUDP base key.
      */
     fun getDeviceIdForXUDPBaseKey(): String {
-        return try {
-            val androidId = Settings.Secure.ANDROID_ID.toByteArray(Charsets.UTF_8)
-            Base64.encodeToString(androidId.copyOf(32), Base64.NO_PADDING.or(Base64.URL_SAFE))
-        } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to generate device ID", e)
-            ""
+        return synchronized(xudpKeyLock) {
+            try {
+                MmkvManager.decodeSettingsString(AppConfig.PREF_XUDP_BASE_KEY)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: generateXudpBaseKey().also { MmkvManager.encodeSettings(AppConfig.PREF_XUDP_BASE_KEY, it) }
+            } catch (e: Exception) {
+                LogUtil.e(AppConfig.TAG, "Failed to generate XUDP base key", e)
+                runCatching { generateXudpBaseKey() }.getOrDefault("")
+            }
         }
     }
 
@@ -582,26 +604,42 @@ object Utils {
      * @param value The string to check.
      * @return True if the string is a valid subscription URL, false otherwise.
      */
+    fun redactUrlForLog(rawUrl: String?): String {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return "<empty>"
+        return try {
+            val uri = URI(fixIllegalUrl(trimmed))
+            val scheme = uri.scheme?.takeIf { it.isNotBlank() } ?: return "<redacted-url>"
+            val host = uri.host?.takeIf { it.isNotBlank() } ?: return "<redacted-url>"
+            val port = if (uri.port != -1) ":${uri.port}" else ""
+            "$scheme://$host$port/..."
+        } catch (_: Exception) {
+            "<redacted-url>"
+        }
+    }
+
+    internal fun isSafeHttpHost(host: String?): Boolean {
+        val normalized = host?.trim()?.removeSurrounding("[", "]")?.lowercase(Locale.ROOT) ?: return false
+        if (normalized == "localhost" || normalized == LOOPBACK || normalized == "::1" || normalized == "0:0:0:0:0:0:0:1") {
+            return true
+        }
+        return isIpAddress(normalized) && AppConfig.PRIVATE_IP_LIST.any { isIpInCidr(normalized, it) }
+    }
+
     fun isValidSubUrl(value: String?): Boolean {
-        if (value.isNullOrEmpty()) return false
+        if (value.isNullOrBlank()) return false
 
-        try {
-            if (URLUtil.isHttpsUrl(value)) return true
-            if (URLUtil.isHttpUrl(value)) {
-                if (value.contains(LOOPBACK)) return true
-
-                //Check private ip address
-                val uri = URI(fixIllegalUrl(value))
-                if (isIpAddress(uri.host)) {
-                    AppConfig.PRIVATE_IP_LIST.forEach {
-                        if (isIpInCidr(uri.host, it)) return true
-                    }
-                }
+        return try {
+            val uri = URI(fixIllegalUrl(value.trim()))
+            val host = uri.host
+            when {
+                uri.scheme.equals("https", ignoreCase = true) -> !host.isNullOrBlank()
+                uri.scheme.equals("http", ignoreCase = true) -> isSafeHttpHost(host)
+                else -> false
             }
         } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to validate subscription URL", e)
+            false
         }
-        return false
     }
 
     /**
@@ -609,11 +647,7 @@ object Utils {
      *
      * @return The receiver flags.
      */
-    fun receiverFlags(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.RECEIVER_EXPORTED
-    } else {
-        ContextCompat.RECEIVER_NOT_EXPORTED
-    }
+    fun receiverFlags(): Int = ContextCompat.RECEIVER_NOT_EXPORTED
 
     /**
      * Check if the package is Xray.
@@ -672,6 +706,24 @@ object Utils {
             LogUtil.e(AppConfig.TAG, "Failed to check if IP is in CIDR", e)
             return false
         }
+    }
+
+    internal fun formatYamlScalar(value: String): String {
+        if (value.none { it == '\n' || it == '\r' || it == '\u0000' || it.code < 0x20 }) {
+            return "'${value.replace("'", "''")}'"
+        }
+        val sb = StringBuilder(value.length + 8).append('"')
+        for (ch in value) {
+            when (ch) {
+                '\\' -> sb.append("\\\\")
+                '"' -> sb.append("\\\"")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> if (ch.code < 0x20) sb.append("\\u%04x".format(ch.code)) else sb.append(ch)
+            }
+        }
+        return sb.append('"').toString()
     }
 
     /**

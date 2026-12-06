@@ -6,5 +6,8 @@ data class UrlContentRequest(
     val httpPort: Int = 0,
     val proxyUsername: String? = null,
     val proxyPassword: String? = null,
-    val userAgent: String? = null
+    val userAgent: String? = null,
+    val ifNoneMatch: String? = null,
+    val ifModifiedSince: String? = null,
+    val sendHwid: Boolean = true,
 )

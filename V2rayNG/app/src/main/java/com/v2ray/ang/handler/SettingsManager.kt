@@ -37,6 +37,18 @@ import java.util.Collections
 import java.util.Locale
 import kotlin.random.Random
 
+internal fun resolveEffectiveVpnMtu(
+    configuredMtu: Int,
+    isWireGuard: Boolean,
+    wireGuardMtu: Int? = null,
+): Int {
+    val clamped = configuredMtu.coerceIn(AppConfig.VPN_MTU_MIN, AppConfig.VPN_MTU_MAX)
+    if (!isWireGuard) return clamped
+    val wgCap = (wireGuardMtu ?: AppConfig.VPN_MTU_WIREGUARD)
+        .coerceIn(AppConfig.VPN_MTU_MIN, AppConfig.VPN_MTU_WIREGUARD)
+    return minOf(clamped, wgCap)
+}
+
 object SettingsManager {
 
     @Volatile
@@ -49,7 +61,9 @@ object SettingsManager {
         migrateServerListToSubscriptions()
         migrateHysteria2PinSHA256()
         // One-shot MMKV → SQLite firewall policy migration (idempotent).
-        com.v2ray.ang.data.firewall.FirewallPolicyStore.get(context)
+        if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_FIREWALL_POLICY_MIGRATED, false)) {
+            com.v2ray.ang.data.firewall.FirewallPolicyStore.get(context)
+        }
         // Earlier builds silently enabled logging with the firewall. Move everyone to explicit
         // opt-in once; after this marker the user's switch choice is preserved.
         if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_FIREWALL_LOG_OPT_IN_MIGRATED, false)) {
@@ -437,11 +451,27 @@ object SettingsManager {
     }
 
     /**
-     * Get the HTTP port.
-     * @return The HTTP port.
+     * Get Xray's dedicated local HTTP inbound port (`socksPort + 1`).
      */
-    fun getHttpPort(): Int {
-        return getSocksPort() + if (Utils.isXray()) 0 else 1
+    fun getXrayHttpPort(): Int = getSocksPort() + 1
+
+    /**
+     * Get the active local HTTP proxy port for app HTTP clients, or `0` when the active core
+     * has no local HTTP listener (e.g. ryNet in VPN/root mode).
+     */
+    fun getHttpPort(): Int = resolveHttpPort(
+        socksPort = getSocksPort(),
+        runningEnginePref = MmkvManager.decodeSettingsString(AppConfig.PREF_CORE_ENGINE_RUNNING),
+        isProxyOnly = !isRootMode() && !isVpnMode(),
+    )
+
+    internal fun resolveHttpPort(socksPort: Int, runningEnginePref: String?, isProxyOnly: Boolean): Int {
+        val engine = runningEnginePref?.substringBefore(':')?.takeIf { it.isNotBlank() }
+        return when {
+            engine == AppConfig.CORE_ENGINE_RYNET && isProxyOnly -> socksPort
+            engine == AppConfig.CORE_ENGINE_RYNET -> 0
+            else -> socksPort + 1
+        }
     }
 
     private fun IsDynamicSocksPort(): Boolean {
@@ -603,7 +633,13 @@ object SettingsManager {
      * Get the VPN MTU from settings, defaulting to AppConfig.VPN_MTU.
      */
     fun getVpnMtu(): Int {
-        return Utils.parseInt(MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_MTU), AppConfig.VPN_MTU)
+        val configured = Utils.parseInt(MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_MTU), AppConfig.VPN_MTU)
+        val selected = MmkvManager.getSelectServer()?.let { MmkvManager.decodeServerConfig(it) }
+        return resolveEffectiveVpnMtu(
+            configuredMtu = configured,
+            isWireGuard = selected?.configType == EConfigType.WIREGUARD,
+            wireGuardMtu = selected?.mtu,
+        )
     }
 
     /**
@@ -678,6 +714,12 @@ object SettingsManager {
         ensureDefaultValue(AppConfig.PREF_MODE, VPN)
         ensureDefaultValue(AppConfig.PREF_VPN_DNS, AppConfig.DNS_VPN)
         ensureDefaultValue(AppConfig.PREF_VPN_MTU, AppConfig.VPN_MTU.toString())
+        if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_VPN_MTU_DEFAULT_MIGRATED, false)) {
+            if (MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_MTU)?.trim() == AppConfig.VPN_MTU_LEGACY.toString()) {
+                MmkvManager.encodeSettings(AppConfig.PREF_VPN_MTU, AppConfig.VPN_MTU.toString())
+            }
+            MmkvManager.encodeSettings(AppConfig.PREF_VPN_MTU_DEFAULT_MIGRATED, true)
+        }
         ensureDefaultValue(AppConfig.PREF_SOCKS_PORT, AppConfig.PORT_SOCKS)
         ensureDefaultValue(AppConfig.PREF_REMOTE_DNS, AppConfig.DNS_PROXY)
         ensureDefaultValue(AppConfig.PREF_DOMESTIC_DNS, AppConfig.DNS_DIRECT)

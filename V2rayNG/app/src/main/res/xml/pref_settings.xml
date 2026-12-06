@@ -51,6 +51,17 @@
             android:key="pref_tunnel_watchdog"
             android:summary="@string/summary_pref_tunnel_watchdog"
             android:title="@string/title_pref_tunnel_watchdog" />
+        <CheckBoxPreference
+            android:defaultValue="false"
+            android:dependency="pref_tunnel_watchdog"
+            android:key="pref_tunnel_watchdog_failover"
+            android:summary="@string/summary_pref_tunnel_watchdog_failover"
+            android:title="@string/title_pref_tunnel_watchdog_failover" />
+        <CheckBoxPreference
+            android:defaultValue="true"
+            android:key="pref_auto_switch_network_server"
+            android:summary="@string/summary_pref_auto_switch_network_server"
+            android:title="@string/title_pref_auto_switch_network_server" />
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/title_core_category">
@@ -80,6 +91,12 @@
             android:key="pref_send_hwid_enabled"
             android:summary="@string/summary_pref_send_hwid"
             android:title="@string/title_pref_send_hwid" />
+        <CheckBoxPreference
+            android:defaultValue="false"
+            android:dependency="pref_send_hwid_enabled"
+            android:key="pref_hwid_domain_scoped"
+            android:summary="@string/summary_pref_hwid_domain_scoped"
+            android:title="@string/title_pref_hwid_domain_scoped" />
         <CheckBoxPreference
             android:defaultValue="true"
             android:key="pref_expiry_reminders"

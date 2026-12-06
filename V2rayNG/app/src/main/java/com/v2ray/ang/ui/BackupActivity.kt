@@ -55,22 +55,30 @@ class BackupActivity : HelperBaseActivity() {
         }
 
         binding.layoutShare.setOnClickListener {
-            val ret = backupConfigurationToCache()
-            if (ret.first) {
-                startActivity(
-                    Intent.createChooser(
-                        Intent(Intent.ACTION_SEND).setType("application/zip")
-                            .setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            .putExtra(
-                                Intent.EXTRA_STREAM,
-                                FileProvider.getUriForFile(
-                                    this, BuildConfig.APPLICATION_ID + ".cache", File(ret.second)
-                                )
-                            ), getString(R.string.title_configuration_share)
-                    )
-                )
-            } else {
-                toastError(R.string.toast_failure)
+            showLoading()
+            lifecycleScope.launch(Dispatchers.IO) {
+                val shareDir = backupShareDir()
+                shareDir.listFiles()?.forEach { it.delete() }
+                val ret = backupConfigurationToCache(shareDir)
+                withContext(Dispatchers.Main) {
+                    hideLoading()
+                    if (ret.first) {
+                        startActivity(
+                            Intent.createChooser(
+                                Intent(Intent.ACTION_SEND).setType("application/zip")
+                                    .setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    .putExtra(
+                                        Intent.EXTRA_STREAM,
+                                        FileProvider.getUriForFile(
+                                            this@BackupActivity, BuildConfig.APPLICATION_ID + ".cache", File(ret.second)
+                                        )
+                                    ), getString(R.string.title_configuration_share)
+                            )
+                        )
+                    } else {
+                        toastError(R.string.toast_failure)
+                    }
+                }
             }
         }
 
@@ -91,44 +99,53 @@ class BackupActivity : HelperBaseActivity() {
         }
     }
 
+    private fun backupShareDir(): File = File(cacheDir, "backup_share").apply { mkdirs() }
+
     /**
      * Backup configuration to cache directory
      * Returns Pair<success, zipFilePath>
      */
-    private fun backupConfigurationToCache(): Pair<Boolean, String> {
+    private fun backupConfigurationToCache(outputDir: File = cacheDir): Pair<Boolean, String> {
         val dateFormatted = SimpleDateFormat(
             "yyyy-MM-dd-HH-mm-ss",
             Locale.getDefault()
         ).format(System.currentTimeMillis())
         val folderName = "${getString(R.string.app_name)}_${dateFormatted}"
-        val backupDir = this.cacheDir.absolutePath + "/$folderName"
-        val outputZipFilePath = "${this.cacheDir.absolutePath}/$folderName.zip"
+        val backupDir = File(cacheDir, folderName)
+        val outputZipFilePath = File(outputDir, "$folderName.zip").absolutePath
 
-        val count = MMKV.backupAllToDirectory(backupDir)
-        if (count <= 0) {
-            return Pair(false, "")
-        }
+        return try {
+            val count = MMKV.backupAllToDirectory(backupDir.absolutePath)
+            if (count <= 0) {
+                return Pair(false, "")
+            }
 
-        if (ZipUtil.zipFromFolder(backupDir, outputZipFilePath)) {
-            return Pair(true, outputZipFilePath)
-        } else {
-            return Pair(false, "")
+            if (ZipUtil.zipFromFolder(backupDir.absolutePath, outputZipFilePath)) {
+                Pair(true, outputZipFilePath)
+            } else {
+                Pair(false, "")
+            }
+        } finally {
+            runCatching { backupDir.deleteRecursively() }
         }
     }
 
     private fun restoreConfiguration(zipFile: File): Boolean {
-        val backupDir = this.cacheDir.absolutePath + "/${System.currentTimeMillis()}"
+        val backupDir = File(cacheDir, "${System.currentTimeMillis()}")
+        return try {
+            if (!ZipUtil.unzipToFolder(zipFile, backupDir.absolutePath)) {
+                return false
+            }
 
-        if (!ZipUtil.unzipToFolder(zipFile, backupDir)) {
-            return false
+            val count = MMKV.restoreAllFromDirectory(backupDir.absolutePath)
+            SettingsChangeManager.makeSetupGroupTab()
+            SettingsChangeManager.makeRestartService()
+
+            SettingsManager.initApp(this)
+            count > 0
+        } finally {
+            runCatching { backupDir.deleteRecursively() }
         }
-
-        val count = MMKV.restoreAllFromDirectory(backupDir)
-        SettingsChangeManager.makeSetupGroupTab()
-        SettingsChangeManager.makeRestartService()
-
-        SettingsManager.initApp(this)
-        return count > 0
     }
 
     private fun showFileChooser() {
@@ -136,22 +153,26 @@ class BackupActivity : HelperBaseActivity() {
             if (uri == null) {
                 return@launchFileChooser
             }
-            try {
-                val targetFile =
-                    File(this.cacheDir.absolutePath, "${System.currentTimeMillis()}.zip")
-                contentResolver.openInputStream(uri).use { input ->
-                    targetFile.outputStream().use { fileOut ->
-                        input?.copyTo(fileOut)
+            showLoading()
+            lifecycleScope.launch(Dispatchers.IO) {
+                val targetFile = File(cacheDir.absolutePath, "${System.currentTimeMillis()}.zip")
+                val restored = try {
+                    contentResolver.openInputStream(uri).use { input ->
+                        targetFile.outputStream().use { fileOut ->
+                            input?.copyTo(fileOut)
+                        }
                     }
+                    restoreConfiguration(targetFile)
+                } catch (e: Exception) {
+                    LogUtil.e(AppConfig.TAG, "Error during file restore", e)
+                    false
+                } finally {
+                    runCatching { targetFile.delete() }
                 }
-                if (restoreConfiguration(targetFile)) {
-                    toastSuccess(R.string.toast_success)
-                } else {
-                    toastError(R.string.toast_failure)
+                withContext(Dispatchers.Main) {
+                    hideLoading()
+                    if (restored) toastSuccess(R.string.toast_success) else toastError(R.string.toast_failure)
                 }
-            } catch (e: Exception) {
-                LogUtil.e(AppConfig.TAG, "Error during file restore", e)
-                toastError(R.string.toast_failure)
             }
         }
     }
@@ -164,25 +185,32 @@ class BackupActivity : HelperBaseActivity() {
         val defaultFileName = "${getString(R.string.app_name)}_${dateFormatted}.zip"
 
         launchCreateDocument(defaultFileName) { uri ->
-            if (uri != null) {
-                try {
+            if (uri == null) return@launchCreateDocument
+            showLoading()
+            lifecycleScope.launch(Dispatchers.IO) {
+                var cachedZip: File? = null
+                val ok = try {
                     val ret = backupConfigurationToCache()
                     if (ret.first) {
-                        // Copy the cached zip file to user-selected location
+                        cachedZip = File(ret.second)
                         contentResolver.openOutputStream(uri)?.use { output ->
-                            File(ret.second).inputStream().use { input ->
+                            cachedZip.inputStream().use { input ->
                                 input.copyTo(output)
                             }
                         }
-                        // Clean up cache file
-                        File(ret.second).delete()
-                        toastSuccess(R.string.toast_success)
+                        true
                     } else {
-                        toastError(R.string.toast_failure)
+                        false
                     }
                 } catch (e: Exception) {
                     LogUtil.e(AppConfig.TAG, "Failed to backup configuration", e)
-                    toastError(R.string.toast_failure)
+                    false
+                } finally {
+                    runCatching { cachedZip?.delete() }
+                }
+                withContext(Dispatchers.Main) {
+                    hideLoading()
+                    if (ok) toastSuccess(R.string.toast_success) else toastError(R.string.toast_failure)
                 }
             }
         }

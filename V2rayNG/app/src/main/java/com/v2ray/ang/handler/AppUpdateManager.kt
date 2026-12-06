@@ -429,7 +429,13 @@ object AppUpdateManager {
     // Background
     // ---------------------------------------------------------------------------------------------
 
-    /** The daily check, in line with the setting. KEEP, as every app start calls this. */
+    internal fun periodicCheckConstraints(): Constraints =
+        Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+
+    /** The daily check, in line with the setting. UPDATE keeps the schedule while applying constraints. */
     fun schedule(context: Context) {
         val workManager = RemoteWorkManager.getInstance(context)
         if (!isSupported() || !isAutoCheck()) {
@@ -437,10 +443,10 @@ object AppUpdateManager {
             return
         }
         val request = PeriodicWorkRequestBuilder<CheckTask>(1, TimeUnit.DAYS)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setConstraints(periodicCheckConstraints())
             .addTag(AppConfig.APP_UPDATE_TASK)
             .build()
-        workManager.enqueueUniquePeriodicWork(AppConfig.APP_UPDATE_TASK, ExistingPeriodicWorkPolicy.KEEP, request)
+        workManager.enqueueUniquePeriodicWork(AppConfig.APP_UPDATE_TASK, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
     /** A silent install while the phone is in use would cut the connection under the user. */
@@ -501,7 +507,7 @@ object AppUpdateManager {
 
     /** The manifest and APK through the running core first (where our site is blocked), then directly. */
     private fun <T> viaProxyThenDirect(block: (port: Int) -> T): T {
-        val ports = if (wasConnected()) listOf(SettingsManager.getHttpPort(), 0) else listOf(0)
+        val ports = if (wasConnected()) listOf(SettingsManager.getHttpPort(), 0).distinct() else listOf(0)
         var last: Exception? = null
         for (port in ports) {
             try {

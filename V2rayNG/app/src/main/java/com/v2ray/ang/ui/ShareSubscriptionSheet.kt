@@ -49,7 +49,7 @@ class ShareSubscriptionSheet : BottomSheetDialogFragment() {
         }
 
         binding.btnCopy.setOnClickListener {
-            Utils.setClipboard(requireContext(), url)
+            Utils.setClipboard(requireContext(), url, sensitive = true)
             requireContext().toastSuccess(R.string.share_sub_copied)
         }
         binding.btnSend.setOnClickListener {

@@ -13,6 +13,7 @@ import com.v2ray.ang.R
 import com.v2ray.ang.databinding.ActivityAppIconBinding
 import com.v2ray.ang.enums.AppIconVariant
 import com.v2ray.ang.handler.AppIconManager
+import com.v2ray.ang.handler.DecoyAutoLock
 import com.v2ray.ang.handler.DecoyManager
 import com.v2ray.ang.handler.EmojiStyle
 import com.v2ray.ang.handler.MmkvManager
@@ -160,6 +161,7 @@ class AppIconActivity : BaseActivity() {
 
     private fun setUpDecoyControls() {
         binding.switchDecoy.setOnCheckedChangeListener { _, checked ->
+            if (checked) DecoyAutoLock.markUnlocked()
             DecoyManager.setEnabled(checked)
             renderDecoyFields(checked)
         }
@@ -201,6 +203,7 @@ class AppIconActivity : BaseActivity() {
             .setTitle(R.string.shrimp_app_icon_warning_title)
             .setMessage(R.string.shrimp_app_icon_warning_message)
             .setPositiveButton(R.string.shrimp_app_icon_warning_confirm) { _, _ ->
+                if (variant == AppIconVariant.CALCULATOR) DecoyAutoLock.markUnlocked()
                 AppIconManager.apply(applicationContext, variant)
                 adapter.setSelected(variant)
                 renderDecoySection(variant)

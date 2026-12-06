@@ -37,4 +37,48 @@ class SimpleRoutingTest {
         assertNull(rules[1].balancerTag)
         assertEquals(AppConfig.TAG_DIRECT, rules[1].outboundTag)
     }
+
+    @Test fun `tunneledPackages skips apps already excluded by VPN per-app proxy`() {
+        val packages = listOf("ru.bypassed", "ru.firewall", "ru.tunneled", "ru.missing")
+        val installed = setOf("ru.bypassed", "ru.firewall", "ru.tunneled", "other.app")
+        assertEquals(
+            listOf("ru.firewall", "ru.tunneled"),
+            SimpleRouting.tunneledPackages(
+                packages = packages,
+                installed = installed,
+                vpnMode = true,
+                perAppEnabled = true,
+                bypassApps = true,
+                selectedApps = setOf("ru.bypassed", "ru.firewall"),
+                firewallApps = setOf("ru.firewall"),
+                selfPackage = "fish.shrimp.ng",
+            )
+        )
+        assertEquals(
+            listOf("ru.tunneled"),
+            SimpleRouting.tunneledPackages(
+                packages = packages,
+                installed = installed,
+                vpnMode = true,
+                perAppEnabled = true,
+                bypassApps = false,
+                selectedApps = setOf("ru.tunneled"),
+                firewallApps = emptySet(),
+                selfPackage = "fish.shrimp.ng",
+            )
+        )
+        assertEquals(
+            listOf("ru.bypassed", "ru.firewall", "ru.tunneled"),
+            SimpleRouting.tunneledPackages(
+                packages = packages,
+                installed = installed,
+                vpnMode = false,
+                perAppEnabled = true,
+                bypassApps = true,
+                selectedApps = setOf("ru.bypassed"),
+                firewallApps = emptySet(),
+                selfPackage = "fish.shrimp.ng",
+            )
+        )
+    }
 }

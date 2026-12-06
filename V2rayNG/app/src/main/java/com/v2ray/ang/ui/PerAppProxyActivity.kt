@@ -283,22 +283,24 @@ class PerAppProxyActivity : BaseActivity() {
                 )
             )
             if (content.isNullOrEmpty()) {
-                val proxyUsername = SettingsManager.getSocksUsername()
-                val proxyPassword = SettingsManager.getSocksPassword()
                 val httpPort = SettingsManager.getHttpPort()
-                content = HttpUtil.getUrlContent(
-                    UrlContentRequest(
-                        url = url,
-                        timeout = 5000,
-                        httpPort = httpPort,
-                        proxyUsername = proxyUsername,
-                        proxyPassword = proxyPassword
-                    )
-                ) ?: ""
+                if (httpPort > 0) {
+                    val proxyUsername = SettingsManager.getSocksUsername()
+                    val proxyPassword = SettingsManager.getSocksPassword()
+                    content = HttpUtil.getUrlContent(
+                        UrlContentRequest(
+                            url = url,
+                            timeout = 5000,
+                            httpPort = httpPort,
+                            proxyUsername = proxyUsername,
+                            proxyPassword = proxyPassword
+                        )
+                    ) ?: ""
+                }
             }
             launch(Dispatchers.Main) {
                 //LogUtil.i(AppConfig.TAG, content)
-                selectProxyApp(content, true)
+                selectProxyApp(content.orEmpty(), true)
                 toastSuccess(R.string.toast_success)
                 hideLoading()
             }

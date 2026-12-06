@@ -103,7 +103,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -194,6 +195,28 @@ android {
         // stub throws by default — which failed these tests on the logging call rather than on
         // anything they assert. Returning defaults keeps them testable off-device.
         unitTests.isReturnDefaultValues = true
+        unitTests.all { test ->
+            test.maxHeapSize = "512m"
+            test.maxParallelForks = 1
+            test.forkEvery = 0
+            test.jvmArgs("-XX:+UseSerialGC")
+            if ((properties["FAST_TESTS"] as? String)?.toBoolean() == true) {
+                test.filter {
+                    excludeTestsMatching("com.v2ray.ang.fmt.ServerDescriptionTest")
+                    excludeTestsMatching("com.v2ray.ang.fmt.ShadowsocksFmtTest")
+                    excludeTestsMatching("com.v2ray.ang.handler.OrbitFlagAssetsTest")
+                    excludeTestsMatching("com.v2ray.ang.handler.RoutingDefaultsTest")
+                    excludeTestsMatching("com.v2ray.ang.service.VpnCoreReloadTest")
+                    excludeTestsMatching("com.v2ray.ang.ui.ExpertGeoTagInputViewTest")
+                    excludeTestsMatching("com.v2ray.ang.ui.HomeSubscriptionSwitchTest")
+                    excludeTestsMatching("com.v2ray.ang.util.AppListPresentationTest")
+                    excludeTestsMatching("com.v2ray.ang.util.GeoTagReaderTest")
+                    excludeTestsMatching("com.v2ray.ang.util.PackageUidResolverTest")
+                    excludeTestsMatching("com.v2ray.ang.widget.OrbitCaptionTest")
+                    excludeTestsMatching("com.v2ray.ang.widget.WidgetEmojiTextTest")
+                }
+            }
+        }
     }
 
     buildFeatures {

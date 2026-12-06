@@ -98,25 +98,35 @@ class CoreVpnService : VpnService(), ServiceControl {
     // The last network the VPN ran over, kept across onLost so that the one arriving after it
     // can be recognised as a replacement rather than the first ever.
     private var lastUnderlyingNetwork: Network? = null
+    private var lastCapabilityKey: UnderlyingCapabilityKey? = null
+    private var lastServerNetworkKind: com.v2ray.ang.util.NetworkMeteredUtil.Kind =
+        com.v2ray.ang.util.NetworkMeteredUtil.Kind.UNKNOWN
 
     @delegate:RequiresApi(Build.VERSION_CODES.P)
     private val defaultNetworkCallback by lazy {
         object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                lastCapabilityKey = null
                 setUnderlyingNetworks(arrayOf(network))
                 checkTrustedWifiTransition()
                 checkFirewallNetworkTransition()
+                checkNetworkServerTransition()
                 checkUnderlyingNetworkReplaced(network)
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val key = capabilityKey(network, networkCapabilities)
+                if (key == lastCapabilityKey) return
+                lastCapabilityKey = key
                 // it's a good idea to refresh capabilities
                 setUnderlyingNetworks(arrayOf(network))
                 checkTrustedWifiTransition()
                 checkFirewallNetworkTransition()
+                checkNetworkServerTransition()
             }
 
             override fun onLost(network: Network) {
+                lastCapabilityKey = null
                 setUnderlyingNetworks(null)
                 checkTrustedWifiTransition()
                 checkFirewallNetworkTransition()
@@ -170,10 +180,39 @@ class CoreVpnService : VpnService(), ServiceControl {
         }
     }
 
+    private fun checkNetworkServerTransition() {
+        if (!isRunning) return
+        if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_AUTO_SWITCH_NETWORK_SERVER, true)) return
+        val kind = com.v2ray.ang.util.NetworkMeteredUtil.currentKind(applicationContext)
+        if (kind == com.v2ray.ang.util.NetworkMeteredUtil.Kind.UNKNOWN || kind == lastServerNetworkKind) return
+        lastServerNetworkKind = kind
+
+        val currentGuid = MmkvManager.getSelectServer().orEmpty()
+        val current = CoreServiceManager.currentProfile()
+            ?: currentGuid.takeIf { it.isNotEmpty() }?.let { MmkvManager.decodeServerConfig(it) }
+            ?: return
+        if (com.v2ray.ang.util.NetworkServerTag.isCompatible(current.remarks, kind)) return
+
+        val candidates = MmkvManager.decodeServerList(current.subscriptionId).mapNotNull { guid ->
+            MmkvManager.decodeServerConfig(guid)?.let { guid to it }
+        }
+        val replacement = com.v2ray.ang.util.NetworkServerTag.findReplacementForNetwork(
+            currentGuid = currentGuid,
+            currentProfile = current,
+            candidates = candidates,
+            favoriteKeys = com.v2ray.ang.handler.FavoritesManager.all(),
+            kind = kind,
+        ) ?: return
+        LogUtil.i(AppConfig.TAG, "NetworkServerTag: switching to $replacement for $kind")
+        MmkvManager.setSelectServer(replacement)
+        CoreServiceManager.requestRestart("network server switch ($kind)", refresh = false)
+    }
+
     private val appChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (!isRunning || intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
             val name = intent.data?.schemeSpecificPart ?: return
+            PackageUidResolver.invalidatePackage(name)
             if (!RoutingDefaults.perAppEnabled() || !RoutingDefaults.bypassApps() ||
                 name !in RoutingDefaults.selectedPackages(context) || name in FirewallManager.packagesRequiringTunnel()
             ) return
@@ -206,7 +245,7 @@ class CoreVpnService : VpnService(), ServiceControl {
 //    }
 
     override fun onDestroy() {
-        unregisterReceiver(appChanges)
+        runCatching { unregisterReceiver(appChanges) }
         super.onDestroy()
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service destroyed")
 
@@ -214,6 +253,7 @@ class CoreVpnService : VpnService(), ServiceControl {
         // going through stopAllService() (e.g. when killed unexpectedly). isRunning is
         // set to false at the start of stopAllService(), so this guard prevents a double-close.
         if (isRunning) {
+            stopAllService(isForced = false)
             closeInterfaces()
             LogUtil.i(AppConfig.TAG, "StartCore-VPN: VPN interface closed in onDestroy")
         }
@@ -331,7 +371,7 @@ class CoreVpnService : VpnService(), ServiceControl {
                 uid = uid,
                 domain = host,
             )
-            if (uid < 0) null else packageManager.getPackagesForUid(uid)?.firstOrNull()
+            PackageUidResolver.uidToFirstPackage(applicationContext, uid)
         } catch (_: Exception) {
             null
         }
@@ -430,6 +470,8 @@ class CoreVpnService : VpnService(), ServiceControl {
         // capabilities report doesn't look like a change from "unknown" and trigger a spurious restart.
         lastKnownSsid = WifiSsidUtil.currentSsid(applicationContext)
         lastUnderlyingNetwork = null
+        lastCapabilityKey = null
+        lastServerNetworkKind = com.v2ray.ang.util.NetworkMeteredUtil.currentKind(applicationContext)
         registerNetworkCallback()
 
         // Create a new interface using the builder and save the parameters
@@ -551,12 +593,15 @@ class CoreVpnService : VpnService(), ServiceControl {
      * @param builder The VPN Builder to configure
      */
     private fun configurePlatformFeatures(builder: Builder) {
+        runCatching {
+            initialUnderlyingNetworks(connectivity.activeNetwork)?.let { builder.setUnderlyingNetworks(it) }
+        }
         // Android Q (API 29) and above: Configure metering and HTTP proxy
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setMetered(false)
+            builder.setMetered(resolveVpnMetered(MmkvManager.decodeSettingsBool(AppConfig.PREF_VPN_METERED, false)))
             // ryNet keeps no local HTTP port to point the system proxy at.
             if (MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY) && !usesRynet()) {
-                builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOOPBACK, SettingsManager.getHttpPort()))
+                builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOOPBACK, SettingsManager.getXrayHttpPort()))
             }
         }
     }
@@ -663,6 +708,7 @@ class CoreVpnService : VpnService(), ServiceControl {
 //        saveVpnNetworkInfo(configName, info)
         synchronized(lock) {
             isRunning = false
+            lastCapabilityKey = null
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && networkCallbackRegistered) {
                 try {
                     connectivity.unregisterNetworkCallback(defaultNetworkCallback)
@@ -729,3 +775,33 @@ internal fun prepareVpnCoreReload(
     val fd = interfaceFd() ?: return -1
     return if (usesHev()) 0 else fd
 }
+
+internal data class UnderlyingCapabilityKey(
+    val networkHandle: Long,
+    val notMetered: Boolean,
+    val tempNotMetered: Boolean,
+    val validated: Boolean,
+    val notRoaming: Boolean,
+    val wifi: Boolean,
+    val cellular: Boolean,
+    val ethernet: Boolean,
+    val bluetooth: Boolean,
+)
+
+internal fun capabilityKey(network: Network, caps: NetworkCapabilities): UnderlyingCapabilityKey =
+    UnderlyingCapabilityKey(
+        networkHandle = network.networkHandle,
+        notMetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+        tempNotMetered = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED),
+        validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+        notRoaming = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING),
+        wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+        cellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+        ethernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+        bluetooth = caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH),
+    )
+internal fun initialUnderlyingNetworks(activeNetwork: Network?): Array<Network>? =
+    activeNetwork?.let { arrayOf(it) }
+
+internal fun resolveVpnMetered(forceMetered: Boolean): Boolean = forceMetered

@@ -54,7 +54,7 @@
 
     <application
         android:name=".AngApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:banner="@mipmap/ic_banner"
         android:enableOnBackInvokedCallback="true"
         android:icon="${appIcon}"
@@ -66,7 +66,7 @@
 
         <activity
             android:name=".ui.MainActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTask" />
 
         <!--

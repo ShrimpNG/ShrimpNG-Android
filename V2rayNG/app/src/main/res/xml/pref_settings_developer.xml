@@ -39,6 +39,12 @@
             android:key="pref_hev_tunnel_rw_timeout_v2"
             android:summary="300,60"
             android:title="@string/title_pref_hev_tunnel_rw_timeout" />
+
+        <CheckBoxPreference
+            android:defaultValue="false"
+            android:key="pref_vpn_metered"
+            android:summary="@string/summary_pref_vpn_metered"
+            android:title="@string/title_pref_vpn_metered" />
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/title_core_settings">

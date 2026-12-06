@@ -205,4 +205,20 @@ class CoreFirewallBuilderTest {
         val overrides = sniffing.getAsJsonArray("destOverride").map { it.asString }.toSet()
         assertTrue(overrides.containsAll(listOf("http", "tls", "quic")))
     }
+
+    @Test
+    fun test_firewallRulesOutrankTrustedWifiOverrideOnCustomConfig() {
+        val json = balancerConfig()
+        CoreConfigManager.applyTrustedWifiOverride(json)
+        CoreFirewallBuilder.injectRules(
+            json,
+            listOf(V2rayConfig.RoutingBean.RulesBean(process = listOf("10123"), outboundTag = "block")),
+        )
+
+        val rules = json.getAsJsonObject("routing").getAsJsonArray("rules")
+        assertEquals(3, rules.size())
+        assertEquals("block", rules[0].asJsonObject.get("outboundTag").asString)
+        assertEquals("shrimp-trusted-wifi-direct", rules[1].asJsonObject.get("outboundTag").asString)
+        assertEquals("AUTO", rules[2].asJsonObject.get("balancerTag").asString)
+    }
 }

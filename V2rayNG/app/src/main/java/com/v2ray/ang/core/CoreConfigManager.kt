@@ -29,6 +29,35 @@ import com.v2ray.ang.util.PackageUidResolver
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.util.WifiSsidUtil
 
+internal fun applySpeedStatsPolicy(v2rayConfig: V2rayConfig, speedEnabled: Boolean) {
+    val existingPolicy = v2rayConfig.policy
+    if (existingPolicy != null) {
+        val templateLevel = existingPolicy.levels["8"] ?: V2rayConfig.PolicyBean.LevelBean(
+            handshake = 4,
+            connIdle = 300,
+            uplinkOnly = 1,
+            downlinkOnly = 1,
+        )
+        val levels = existingPolicy.levels.toMutableMap()
+        if (!levels.containsKey("0")) {
+            levels["0"] = templateLevel.copy(
+                statsUserUplink = if (speedEnabled) templateLevel.statsUserUplink else null,
+                statsUserDownlink = if (speedEnabled) templateLevel.statsUserDownlink else null,
+            )
+        }
+        if (!speedEnabled) {
+            levels.replaceAll { _, level ->
+                level.copy(statsUserUplink = null, statsUserDownlink = null)
+            }
+            existingPolicy.system = null
+        }
+        existingPolicy.levels = levels
+    }
+    if (!speedEnabled) {
+        v2rayConfig.stats = null
+    }
+}
+
 object CoreConfigManager {
     private var initConfigCache: String? = null
     private var initConfigCacheWithTun: String? = null
@@ -147,14 +176,18 @@ object CoreConfigManager {
             enableOutboundTrafficStats(json)
         }
 
-        // Injected first of the three, because each of the prepends below lands ahead of it and
-        // first match wins. That reproduces the precedence configureRouting() gives typed
-        // profiles: trusted Wi-Fi over the firewall, the firewall over the user's own rules.
+        // Injected in reverse precedence order because each prepend lands at index 0 (first match
+        // wins): user rules first, then trusted Wi-Fi, then firewall on top — matching
+        // configureRouting() (firewall > trusted Wi-Fi > user rules > provider rules).
         if (hasUserRoutingRules) {
             CoreRawRoutingBuilder.injectInto(json, context, configContext.tunnel.processForm)
         }
 
-        // Prepended before the trusted-Wi-Fi override so a blocked app is blocked either way.
+        if (onTrustedWifi) {
+            applyTrustedWifiOverride(json)
+        }
+
+        // Prepended after trusted Wi-Fi so a blocked app stays blocked even on a trusted SSID.
         // In VPN mode the firewall requires the Xray tun backend, so configContext.tunnel.nativeInbound is true here; in
         // root mode it works without one (RootFirewall), which the early return above allows for.
         if (firewall) {
@@ -164,10 +197,6 @@ object CoreConfigManager {
                 // which may sniff nothing at all.
                 CoreRawRoutingBuilder.ensureRoutingSniffing(json)
             }
-        }
-
-        if (onTrustedWifi) {
-            applyTrustedWifiOverride(json)
         }
 
         if (configContext.tunnel.nativeInbound) {
@@ -254,7 +283,7 @@ object CoreConfigManager {
      * subscription entries do) or use arbitrary DNS tags/fakedns setups that aren't safe to
      * rewrite generically for unknown third-party JSON shapes.
      */
-    private fun applyTrustedWifiOverride(json: JsonObject) {
+    internal fun applyTrustedWifiOverride(json: JsonObject) {
         val outboundsJson = json.get("outbounds")?.takeIf { it.isJsonArray }?.asJsonArray
             ?: JsonArray().also { json.add("outbounds", it) }
         val directTagExists = outboundsJson.any { elem ->
@@ -679,7 +708,7 @@ object CoreConfigManager {
             val inbound2 = JsonUtil.fromJson(JsonUtil.toJson(inbound1), V2rayConfig.InboundBean::class.java)
                 ?: error("Failed to clone inbound template")
             inbound2.tag = EConfigType.HTTP.name.lowercase()
-            inbound2.port = SettingsManager.getHttpPort()
+            inbound2.port = SettingsManager.getXrayHttpPort()
             inbound2.protocol = EConfigType.HTTP.name.lowercase()
             inbound2.settings?.auth = null
             inbound2.settings?.udp = null
@@ -849,10 +878,10 @@ object CoreConfigManager {
      * Remove speed-test runtime sections when the feature is disabled.
      */
     private fun applySpeedDisabled(v2rayConfig: V2rayConfig) {
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) != true) {
-            v2rayConfig.stats = null
-            v2rayConfig.policy = null
-        }
+        applySpeedStatsPolicy(
+            v2rayConfig,
+            speedEnabled = MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) == true,
+        )
     }
 
     /*
@@ -1387,9 +1416,26 @@ object CoreConfigManager {
             // hosts no geosite category lists. Xray matches `process` against UIDs, and only
             // learns them on the core's own tun — through hev-socks5-tunnel every connection
             // arrives from the tunnel itself — so the rule exists only where it could match.
-            SimpleRouting.ruAppRule(form, SettingsManager.ruDirectScenarioPackages(context)) {
-                PackageUidResolver.uidsForInstalledPackages(context, it).map(Int::toString)
-            }?.let(v2rayConfig.routing.rules::add)
+            if (form != RuleProcess.Form.UNAVAILABLE) {
+                val installed = PackageUidResolver.installedUidByPackage(context)
+                val vpnMode = SettingsManager.isVpnMode() && !SettingsManager.isRootMode()
+                val perApp = vpnMode && RoutingDefaults.perAppEnabled()
+                val selectedApps = if (perApp) RoutingDefaults.selectedPackages(context) else emptySet()
+                val firewallApps = if (perApp) FirewallManager.packagesRequiringTunnel() else emptySet()
+                val ruPackages = SimpleRouting.tunneledPackages(
+                    SettingsManager.ruDirectScenarioPackages(context),
+                    installed.keys,
+                    vpnMode,
+                    perApp,
+                    RoutingDefaults.bypassApps(),
+                    selectedApps,
+                    firewallApps,
+                    AppConfig.ANG_PACKAGE,
+                )
+                SimpleRouting.ruAppRule(form, ruPackages) { pkgs ->
+                    pkgs.mapNotNull(installed::get).distinct().sorted().map(Int::toString)
+                }?.let(v2rayConfig.routing.rules::add)
+            }
         }
         // Only makes sense paired with "Only selected sites through the proxy" — the UI already
         // disables/forces this switch off outside that mode, this is just belt-and-suspenders.

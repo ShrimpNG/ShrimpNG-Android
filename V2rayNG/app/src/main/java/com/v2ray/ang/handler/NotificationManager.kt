@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import com.v2ray.ang.AppConfig
@@ -27,12 +28,20 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.min
 
+internal const val SPEED_POLL_MIN_INTERVAL_MS = 3_000L
+internal const val SPEED_POLL_MAX_INTERVAL_MS = 15_000L
+
+internal fun nextSpeedPollIntervalMs(currentIntervalMs: Long, zeroSpeed: Boolean): Long {
+    if (!zeroSpeed) return SPEED_POLL_MIN_INTERVAL_MS
+    return (currentIntervalMs * 2).coerceIn(SPEED_POLL_MIN_INTERVAL_MS, SPEED_POLL_MAX_INTERVAL_MS)
+}
+
 object NotificationManager {
     private const val NOTIFICATION_ID = 1
     private const val NOTIFICATION_PENDING_INTENT_CONTENT = 0
     private const val NOTIFICATION_PENDING_INTENT_STOP_V2RAY = 1
     private const val NOTIFICATION_PENDING_INTENT_RESTART_V2RAY = 2
-    private const val QUERY_INTERVAL_MS = 3000L
+    private const val QUERY_INTERVAL_MS = SPEED_POLL_MIN_INTERVAL_MS
 
     private var lastQueryTime = 0L
     private var mBuilder: NotificationCompat.Builder? = null
@@ -47,12 +56,16 @@ object NotificationManager {
         if (MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) != true) return
         if (speedNotificationJob != null || CoreServiceManager.isRunning() == false) return
 
+        lastQueryTime = SystemClock.elapsedRealtime()
         var lastZeroSpeed = false
+        var pollIntervalMs = SPEED_POLL_MIN_INTERVAL_MS
 
         speedNotificationJob = CoroutineScope(Dispatchers.IO).launch {
             while (isActive) {
-                lastZeroSpeed = updateSpeedNotificationOnce(lastZeroSpeed)
-                delay(QUERY_INTERVAL_MS)
+                delay(pollIntervalMs)
+                val zeroSpeed = updateSpeedNotificationOnce(lastZeroSpeed)
+                lastZeroSpeed = zeroSpeed
+                pollIntervalMs = nextSpeedPollIntervalMs(pollIntervalMs, zeroSpeed)
             }
         }
     }
@@ -65,7 +78,7 @@ object NotificationManager {
         val service = getService() ?: return
 
         // Reset last query time to avoid querying stats too soon after showing the notification
-        lastQueryTime = System.currentTimeMillis()
+        lastQueryTime = SystemClock.elapsedRealtime()
 
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
@@ -184,6 +197,19 @@ object NotificationManager {
         }
     }
 
+    fun updateServerTitle(currentConfig: ProfileItem?) {
+        val builder = mBuilder ?: return
+        val service = getService() ?: return
+        val iconVariant = AppIconManager.current()
+        builder.setSmallIcon(iconVariant.statIconRes)
+            .setColor(iconVariant.notificationColor)
+            .setContentTitle(
+                if (iconVariant.isDisguise) service.getString(iconVariant.labelRes)
+                else currentConfig?.remarks
+            )
+        getNotificationManager()?.notify(NOTIFICATION_ID, builder.build())
+    }
+
     /**
      * Gets the notification manager.
      * @return The notification manager.
@@ -220,7 +246,7 @@ object NotificationManager {
      * @return The current zero speed state.
      */
     private fun updateSpeedNotificationOnce(lastZeroSpeed: Boolean): Boolean {
-        val queryTime = System.currentTimeMillis()
+        val queryTime = SystemClock.elapsedRealtime()
         val sinceLastQueryIn = (queryTime - lastQueryTime)
 
         // If the query interval is too short, skip this round to avoid excessive CPU usage

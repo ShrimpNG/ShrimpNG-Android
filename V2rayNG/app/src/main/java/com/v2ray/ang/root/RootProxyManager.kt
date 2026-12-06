@@ -38,9 +38,11 @@ object RootProxyManager {
     private const val FWMARK = AppConfig.ROOT_FWMARK
     private const val MARK = AppConfig.ROOT_MARK_ROUTE
 
+    internal data class Tun2SocksSetup(val script: String, val hevConfig: String?)
+
     /** The tunnel part of the setup in force (firewall chains aside); null when none is. */
     @Volatile
-    private var installedTunnel: String? = null
+    private var installedTunnel: Tun2SocksSetup? = null
 
     // Local / private / multicast destinations that must never be proxied.
     private val bypassCidrs = listOf(
@@ -56,8 +58,8 @@ object RootProxyManager {
 
     /** @param rynet the core runs on ryNet's own tun ([RootTun]) rather than behind hev. */
     fun start(context: Context, rynet: Boolean = false): Boolean {
-        val tunnel = buildTun2socksSetup(context, rynet = rynet) ?: return false
-        if (tunnel == installedTunnel && isTunnelAlive(context, rynet)) {
+        val setup = buildTun2socksSetup(context, rynet = rynet) ?: return false
+        if (setup == installedTunnel && isTunnelAlive(context, rynet)) {
             // Same tunnel and marking as the ones in place, as after a server switch. Taking them
             // down to put them back left the device without rules until the helper came up again
             // (half a second and more), and its traffic went out directly meanwhile. Only the
@@ -66,16 +68,17 @@ object RootProxyManager {
             return true
         }
         teardown(context)
+        writeHevConfigFile(context, setup.hevConfig)
         // The firewall's own chains, last: best effort, like IPv6 in the tunnel part.
         val firewall = RootFirewall.currentPlan()
-        val script = if (firewall == null) tunnel else tunnel + RootFirewall.buildSetup(firewall, context.applicationInfo.uid)
+        val script = if (firewall == null) setup.script else setup.script + RootFirewall.buildSetup(firewall, context.applicationInfo.uid)
         val result = RootShell.runScript(context, "setup_rules.sh", script)
         if (!result.success) {
             LogUtil.e(AppConfig.TAG, "RootProxyManager: setup failed, rolling back:\n${result.output}")
             teardown(context)
             return false
         }
-        installedTunnel = tunnel
+        installedTunnel = setup
         return true
     }
 
@@ -101,7 +104,9 @@ object RootProxyManager {
         val script = if (intoVpnTun) {
             buildVpnTunSharing(context)
         } else {
-            buildTun2socksSetup(context, captureDeviceTraffic = false, forceLanShare = true) ?: return false
+            val setup = buildTun2socksSetup(context, captureDeviceTraffic = false, forceLanShare = true) ?: return false
+            writeHevConfigFile(context, setup.hevConfig)
+            setup.script
         }
         val result = RootShell.runScript(context, "setup_rules.sh", script)
         if (!result.success) {
@@ -166,7 +171,7 @@ object RootProxyManager {
         captureDeviceTraffic: Boolean = true,
         forceLanShare: Boolean = false,
         rynet: Boolean = false,
-    ): String? {
+    ): Tun2SocksSetup? {
         val bin = File(context.applicationInfo.nativeLibraryDir, AppConfig.ROOT_TUN2SOCKS_BIN)
         if (!rynet && !bin.exists()) {
             LogUtil.e(AppConfig.TAG, "RootProxyManager: hev-socks5-tunnel binary missing at ${bin.absolutePath}")
@@ -197,27 +202,22 @@ object RootProxyManager {
         val directUids = firewall?.directUids?.sorted()?.map { it.toString() }.orEmpty()
 
         val tun = if (rynet) RootTun.NAME else TUN
-        return buildString {
+        val hevConfig = if (rynet) null else buildHevConfig(port, ipv6)
+        val script = buildString {
             appendLine("set -e")
             appendLine("BIN='${bin.absolutePath}'")
             // Protect the core (this app process) from the Android low-memory killer.
             // system_server keeps recomputing oom_score_adj for app processes, so a single
-            // write would be reverted — re-pin it from a small root loop instead.
-            appendLine("nohup sh -c 'while true; do echo ${AppConfig.ROOT_OOM_SCORE} > /proc/$corePid/oom_score_adj 2>/dev/null; sleep 5; done' >/dev/null 2>&1 &")
+            // write would be reverted — re-pin it from a low-frequency root loop instead.
+            appendLine("nohup sh -c 'while true; do echo ${AppConfig.ROOT_OOM_SCORE} > /proc/$corePid/oom_score_adj 2>/dev/null; sleep 60; done' >/dev/null 2>&1 &")
             appendLine("echo \$! > '$oomGuardPid'")
             if (rynet) {
                 append(buildRynetTunSetup(ipv6 && captureDeviceTraffic))
             } else {
                 // tun device node
                 appendLine("if [ ! -e /dev/net/tun ]; then mkdir -p /dev/net; mknod /dev/net/tun c 10 200; chmod 666 /dev/net/tun; fi")
-                // hev-socks5-tunnel config: it creates the tun ($TUN) itself and forwards it to the
-                // in-process core's SOCKS inbound on loopback. MTU comes from the existing VPN MTU
-                // setting. No fwmark on hev's sockets: its only upstream connection is to 127.0.0.1
-                // (loopback, already RETURNed by the 127.0.0.0/8 bypass) and the core's real outbound
-                // runs as the app uid (RETURNed by the uid-owner rule), so traffic can't loop.
-                appendLine("cat > '$cfgFile' <<'HEVCFG'")
-                append(buildHevConfig(port, ipv6))
-                appendLine("HEVCFG")
+                // hev-socks5-tunnel config is written directly by Kotlin to $cfgFile so credentials
+                // never pass through a root shell heredoc.
                 appendLine("nohup \"\$BIN\" '$cfgFile' >'$logFile' 2>&1 &")
                 appendLine("T2S_PID=\$!")
                 appendLine("echo \$T2S_PID > '$pidFile'")
@@ -258,6 +258,17 @@ object RootProxyManager {
                 }
             }
         }
+        return Tun2SocksSetup(script = script, hevConfig = hevConfig)
+    }
+
+    private fun writeHevConfigFile(context: Context, hevConfig: String?) {
+        if (hevConfig == null) return
+        val runDir = File(context.filesDir, AppConfig.ROOT_RUNTIME_DIR).apply { mkdirs() }
+        File(runDir, "tun2socks.yml").apply {
+            writeText(hevConfig)
+            setReadable(true, true)
+            setWritable(true, true)
+        }
     }
 
     /**
@@ -283,17 +294,27 @@ object RootProxyManager {
      * tun address when IPv6 is enabled; whether v6 actually flows in is decided separately by
      * the v6 route into [TABLE].
      */
-    private fun buildHevConfig(socksPort: Int, ipv6: Boolean): String {
+    private fun buildHevConfig(socksPort: Int, ipv6: Boolean): String = buildHevConfigYaml(
+        mtu = SettingsManager.getVpnMtu(),
+        socksPort = socksPort,
+        ipv6 = ipv6,
+        socksUsername = SettingsManager.getSocksUsername(),
+        socksPassword = SettingsManager.getSocksPassword(),
+    )
+
+    internal fun buildHevConfigYaml(
+        mtu: Int,
+        socksPort: Int,
+        ipv6: Boolean,
+        socksUsername: String?,
+        socksPassword: String?,
+    ): String {
         val v4 = AppConfig.ROOT_TUN_ADDR_V4.substringBefore("/")
         val v6 = AppConfig.ROOT_TUN_ADDR_V6.substringBefore("/")
-        // The same credentials the core's SOCKS inbound demands (CoreConfigManager.configureInbounds);
-        // without them every connection hev makes is refused once a username is set.
-        val socksUsername = SettingsManager.getSocksUsername()?.replace("'", "''")
-        val socksPassword = SettingsManager.getSocksPassword()?.replace("'", "''")
         return buildString {
             appendLine("tunnel:")
             appendLine("  name: '$TUN'")
-            appendLine("  mtu: ${SettingsManager.getVpnMtu()}")
+            appendLine("  mtu: $mtu")
             appendLine("  multi-queue: true")
             appendLine("  ipv4: '$v4'")
             if (ipv6) appendLine("  ipv6: '$v6'")
@@ -303,8 +324,8 @@ object RootProxyManager {
             appendLine("  udp: 'udp'")
             appendLine("  tcp-fastopen: true")
             if (socksUsername != null && socksPassword != null) {
-                appendLine("  username: '$socksUsername'")
-                appendLine("  password: '$socksPassword'")
+                appendLine("  username: ${Utils.formatYamlScalar(socksUsername)}")
+                appendLine("  password: ${Utils.formatYamlScalar(socksPassword)}")
             }
         }
     }
@@ -588,7 +609,7 @@ object RootProxyManager {
             // tun device down + helper process
             appendLine("ip link set dev $TUN down 2>/dev/null || true")
             appendLine("[ -f '$pidFile' ] && kill \$(cat '$pidFile') 2>/dev/null || true")
-            appendLine("rm -f '$pidFile'")
+            appendLine("rm -f '$pidFile' '${File(runDir, "tun2socks.yml").absolutePath}'")
             // stop the OOM re-pin loop and restore the core process's LMK priority
             appendLine("[ -f '$oomGuardPid' ] && kill \$(cat '$oomGuardPid') 2>/dev/null || true")
             appendLine("rm -f '$oomGuardPid'")

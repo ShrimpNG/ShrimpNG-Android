@@ -168,7 +168,20 @@ func (d *DefaultSystemDialer) Dial(ctx context.Context, src net.Address, dest ne
 		}
 	}
 
-	return dialer.DialContext(ctx, dest.Network.SystemString(), dest.NetAddr())
+	conn, err := dialer.DialContext(ctx, dest.Network.SystemString(), dest.NetAddr())
+	if err != nil && dialer.MultipathTCP() && isMptcpFallbackError(err) {
+		errors.LogInfoInner(ctx, err, "MPTCP dial rejected, falling back to plain TCP")
+		dialer.SetMultipathTCP(false)
+		return dialer.DialContext(ctx, dest.Network.SystemString(), dest.NetAddr())
+	}
+	return conn, err
+}
+
+func isMptcpFallbackError(err error) bool {
+	return go_errors.Is(err, syscall.EACCES) ||
+		go_errors.Is(err, syscall.EPERM) ||
+		go_errors.Is(err, syscall.EPROTONOSUPPORT) ||
+		go_errors.Is(err, syscall.EAFNOSUPPORT)
 }
 
 func (d *DefaultSystemDialer) DestIpAddress() net.IP {
