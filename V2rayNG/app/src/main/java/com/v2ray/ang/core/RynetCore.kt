@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import com.google.gson.JsonArray
 import com.google.gson.JsonPrimitive
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.dto.OutboundTrafficStat
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.JsonUtil
@@ -35,6 +36,18 @@ import org.json.JSONObject
  * What it does not have, and why [CoreEngine] keeps Xray for those cases: WireGuard, Hysteria 1,
  * and the per-app inbound ports the root-mode firewall tells apps apart by.
  */
+internal fun computeRynetTrafficDelta(
+    generation: Long,
+    up: Long,
+    down: Long,
+    lastGeneration: Long,
+    lastUp: Long,
+    lastDown: Long,
+): Pair<Long, Long> {
+    val (dUp, dDown) = if (generation != lastGeneration) up to down else (up - lastUp) to (down - lastDown)
+    return dUp.coerceAtLeast(0L) to dDown.coerceAtLeast(0L)
+}
+
 object RynetCore {
     /** The tun addresses the core's stack is built for (rv-android `TUN_V4`, and its v6 pair). */
     const val TUN_V4 = "172.19.0.1"
@@ -185,18 +198,34 @@ object RynetCore {
      * whole tunnel, so everything is reported as proxy traffic.
      */
     @Synchronized
+    fun queryTrafficStats(): List<OutboundTrafficStat> {
+        val buf = statsBuffer() ?: return emptyList()
+        val generation = buf.getLong(SLOT_GENERATION * 8)
+        val up = buf.getLong(SLOT_UP * 8)
+        val down = buf.getLong(SLOT_DOWN * 8)
+        val (dUp, dDown) = computeRynetTrafficDelta(generation, up, down, lastGeneration, lastUp, lastDown)
+        lastGeneration = generation
+        lastUp = up
+        lastDown = down
+        if (dUp == 0L && dDown == 0L) return emptyList()
+        return listOf(
+            OutboundTrafficStat(AppConfig.TAG_PROXY, AppConfig.UPLINK, dUp),
+            OutboundTrafficStat(AppConfig.TAG_PROXY, AppConfig.DOWNLINK, dDown),
+        )
+    }
+
+    @Synchronized
     fun queryTraffic(): String {
         val buf = statsBuffer() ?: return ""
         val generation = buf.getLong(SLOT_GENERATION * 8)
         val up = buf.getLong(SLOT_UP * 8)
         val down = buf.getLong(SLOT_DOWN * 8)
-        // A restart resets the counters; the first reading after one is all new.
-        val (dUp, dDown) = if (generation != lastGeneration) up to down else (up - lastUp) to (down - lastDown)
+        val (dUp, dDown) = computeRynetTrafficDelta(generation, up, down, lastGeneration, lastUp, lastDown)
         lastGeneration = generation
         lastUp = up
         lastDown = down
-        return "${AppConfig.TAG_PROXY},${AppConfig.UPLINK},${dUp.coerceAtLeast(0)};" +
-            "${AppConfig.TAG_PROXY},${AppConfig.DOWNLINK},${dDown.coerceAtLeast(0)};"
+        return "${AppConfig.TAG_PROXY},${AppConfig.UPLINK},$dUp;" +
+            "${AppConfig.TAG_PROXY},${AppConfig.DOWNLINK},$dDown;"
     }
 
     private fun statsFile(context: Context) = File(context.filesDir, "rynet.stats")
