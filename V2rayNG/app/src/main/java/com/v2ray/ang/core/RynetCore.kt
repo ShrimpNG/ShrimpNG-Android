@@ -36,6 +36,58 @@ import org.json.JSONObject
  * What it does not have, and why [CoreEngine] keeps Xray for those cases: WireGuard, Hysteria 1,
  * and the per-app inbound ports the root-mode firewall tells apps apart by.
  */
+internal data class PreparedRynetConfig(
+    val json: String,
+    val hasProcessRules: Boolean,
+    val droppedRules: Int = 0,
+)
+
+internal fun prepareRynetConfig(
+    content: String,
+    profile: String,
+    resolveUid: ((Int) -> List<String>?)?,
+): PreparedRynetConfig {
+    val json = JsonUtil.parseString(content) ?: return PreparedRynetConfig(content, false)
+    json.addProperty("remarks", profile)
+    val rules = json.getAsJsonObject("routing")?.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray
+    var hasProcessRules = false
+    var droppedRules = 0
+    if (rules != null) {
+        val kept = JsonArray()
+        rules.forEach { rule ->
+            val obj = rule.takeIf { it.isJsonObject }?.asJsonObject
+            val process = obj?.get("process")?.takeIf { it.isJsonArray }?.asJsonArray
+            if (obj == null || process == null) {
+                kept.add(rule)
+                return@forEach
+            }
+            hasProcessRules = true
+            if (resolveUid == null) {
+                kept.add(rule)
+                return@forEach
+            }
+            val names = JsonArray()
+            process.forEach { p ->
+                val text = p.takeIf { it.isJsonPrimitive }?.asString ?: return@forEach
+                val uid = text.toIntOrNull()
+                if (uid == null) {
+                    names.add(text)
+                } else {
+                    resolveUid(uid)?.forEach { names.add(JsonPrimitive(it)) }
+                }
+            }
+            if (names.size() == 0) {
+                droppedRules++
+                return@forEach
+            }
+            obj.add("process", names)
+            kept.add(obj)
+        }
+        if (resolveUid != null) json.getAsJsonObject("routing").add("rules", kept)
+    }
+    return PreparedRynetConfig(JsonUtil.toJson(json), hasProcessRules, droppedRules)
+}
+
 object RynetCore {
     /** The tun addresses the core's stack is built for (rv-android `TUN_V4`, and its v6 pair). */
     const val TUN_V4 = "172.19.0.1"
@@ -81,7 +133,10 @@ object RynetCore {
     @Volatile
     private var running: Started? = null
 
-    private class Started(val service: Service, val config: String, val options: String)
+    private class Started(val service: Service, val config: String, val options: String, val proxy: Boolean)
+
+    @Volatile
+    private var preparedCache: Pair<String, PreparedRynetConfig>? = null
 
     private var rootsSet = false
     private var stats: MappedByteBuffer? = null
@@ -133,10 +188,27 @@ object RynetCore {
             error("ryNet did not start")
         }
         handle = h
-        running = Started(service, config, options)
+        running = Started(service, config, options, proxy)
         lastGeneration = -1L
         setQuiet(service.getSystemService(PowerManager::class.java)?.isInteractive == false)
         LogUtil.i(AppConfig.TAG, "ryNet: started")
+    }
+
+    @Synchronized
+    fun reconfigure(service: Service, content: String) {
+        val h = handle
+        val prev = running
+        check(h != 0L && prev != null) { "ryNet is not running" }
+        val config = prepare(content, service)
+        RynetGeo.prepare(service, config)
+        val options = options(service, prev.proxy)
+        try {
+            Native.reconfigure(service, h, config, PROFILE, "", RynetGeo.dir(service).path, options)
+        } catch (t: Throwable) {
+            throw IllegalStateException(t.message?.takeUnless { it.isBlank() } ?: t.javaClass.simpleName, t)
+        }
+        running = Started(service, config, options, prev.proxy)
+        LogUtil.i(AppConfig.TAG, "ryNet: reconfigured in place")
     }
 
     @Synchronized
@@ -146,6 +218,7 @@ object RynetCore {
         handle = 0L
         running = null
         runCatching { Native.setQuiet(false) }
+        preparedCache = null
         try {
             Native.stop(h)
         } catch (t: Throwable) {
@@ -237,39 +310,23 @@ object RynetCore {
      * app would block every app.
      */
     private fun prepare(content: String, context: Context?): String {
-        val json = JsonUtil.parseString(content) ?: return content
-        json.addProperty("remarks", PROFILE)
-        if (context != null) {
-            val pm = context.packageManager
-            val rules = json.getAsJsonObject("routing")?.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray
-            val kept = JsonArray()
-            rules?.forEach { rule ->
-                val obj = rule.takeIf { it.isJsonObject }?.asJsonObject
-                val process = obj?.get("process")?.takeIf { it.isJsonArray }?.asJsonArray
-                if (obj == null || process == null) {
-                    kept.add(rule)
-                    return@forEach
-                }
-                val names = JsonArray()
-                process.forEach { p ->
-                    val text = p.takeIf { it.isJsonPrimitive }?.asString ?: return@forEach
-                    val uid = text.toIntOrNull()
-                    if (uid == null) {
-                        names.add(text)
-                    } else {
-                        pm.getPackagesForUid(uid)?.forEach { names.add(JsonPrimitive(it)) }
-                    }
-                }
-                if (names.size() == 0) {
-                    LogUtil.w(AppConfig.TAG, "ryNet: dropping a per-app rule, none of its apps is installed")
-                    return@forEach
-                }
-                obj.add("process", names)
-                kept.add(obj)
-            }
-            if (rules != null) json.getAsJsonObject("routing").add("rules", kept)
+        val cached = preparedCache
+        if (cached != null && cached.first == content && (context == null || !cached.second.hasProcessRules)) {
+            return cached.second.json
         }
-        return JsonUtil.toJson(json)
+        val pm = context?.packageManager
+        val prepared = prepareRynetConfig(
+            content = content,
+            profile = PROFILE,
+            resolveUid = pm?.let { mgr -> { uid -> mgr.getPackagesForUid(uid)?.toList() } },
+        )
+        repeat(prepared.droppedRules) {
+            LogUtil.w(AppConfig.TAG, "ryNet: dropping a per-app rule, none of its apps is installed")
+        }
+        if (context == null || !prepared.hasProcessRules) {
+            preparedCache = content to prepared
+        }
+        return prepared.json
     }
 
     private fun options(service: Context, proxy: Boolean): String = JSONObject().apply {

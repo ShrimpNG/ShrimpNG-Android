@@ -65,6 +65,17 @@ import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.ProcessFinder
 
+internal fun canHotReconfigureRynet(
+    currentEngine: CoreEngine.Kind?,
+    nextEngine: CoreEngine.Kind,
+    rebuilt: Boolean,
+    rynetRunning: Boolean,
+): Boolean =
+    currentEngine == CoreEngine.Kind.RYNET &&
+        nextEngine == CoreEngine.Kind.RYNET &&
+        !rebuilt &&
+        rynetRunning
+
 object CoreServiceManager {
 
     private val coreController: CoreController = CoreNativeManager.newCoreController(CoreCallback())
@@ -1012,7 +1023,17 @@ object CoreServiceManager {
             LogUtil.i(AppConfig.TAG, "Restart ($reason): the service is stopping, nothing to reload")
             return
         }
-        var error = swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = true)
+        var error = if (canHotReconfigureRynet(previousTunnel?.engine, next, rebuilt, RynetCore.isRunning)) {
+            val hotError = reconfigureRynet(result.content, dialerAddr, generation)
+            if (hotError != null && hotError != SWAP_ABORTED) {
+                LogUtil.w(AppConfig.TAG, "Restart ($reason): ryNet hot reconfigure failed ($hotError), falling back to full restart")
+                swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = true)
+            } else {
+                hotError
+            }
+        } else {
+            swapCore(result.content, tunFd, dialerAddr, generation, stopFirst = true)
+        }
         if (error != null && error != SWAP_ABORTED && engine == CoreEngine.Kind.RYNET) {
             // ryNet would not take it: the same server on Xray, on an interface built for Xray.
             try {
@@ -1091,6 +1112,21 @@ object CoreServiceManager {
     }
 
     private const val SWAP_ABORTED = "aborted"
+
+    private fun reconfigureRynet(content: String, dialerAddr: String, generation: Int): String? {
+        synchronized(coreLock) {
+            if (generation != stopGeneration) return SWAP_ABORTED
+            if (!RynetCore.isRunning) return "ryNet is not running"
+            return try {
+                CoreNativeManager.reconcileBrowserDialer(dialerAddr)
+                val service = serviceControl?.get()?.getService() ?: return "no service"
+                RynetCore.reconfigure(service, content)
+                null
+            } catch (e: Exception) {
+                e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
+            }
+        }
+    }
 
     /**
      * Stop the running core and start one on [content], under [coreLock] so that a stop arriving

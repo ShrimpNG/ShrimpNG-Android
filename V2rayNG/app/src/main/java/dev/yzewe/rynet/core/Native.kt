@@ -45,6 +45,16 @@ object Native {
 
     external fun stop(handle: Long)
 
+    external fun reconfigure(
+        service: Service,
+        handle: Long,
+        config: String,
+        profile: String,
+        hosts: String,
+        geoDir: String,
+        options: String,
+    )
+
     /**
      * What the core makes of [text] (an Xray JSON, a subscription or links), without starting
      * anything: a JSON array with one object per profile — `remarks`, `supported`, `reason`.
