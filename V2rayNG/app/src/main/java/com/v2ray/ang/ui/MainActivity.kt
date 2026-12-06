@@ -79,6 +79,7 @@ class MainActivity : HelperBaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isFinishing) return
         if (savedInstanceState == null) playSplashExit()
         matchSplashToAppTheme()
         WindowCompat.setDecorFitsSystemWindows(window, false)

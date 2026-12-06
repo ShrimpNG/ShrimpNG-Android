@@ -26,6 +26,8 @@ import kotlinx.coroutines.withContext
  * `add` / `sub` are aliases of `install-sub`; `install-config` imports a single config instead.
  */
 class UrlSchemeActivity : BaseActivity() {
+    override val bypassDecoyGate: Boolean = true
+
     private val binding by lazy { ActivityUrlSchemeBinding.inflate(layoutInflater) }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -1,6 +1,7 @@
 package com.v2ray.ang.ui
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.MenuItem
@@ -16,8 +17,11 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.v2ray.ang.R
+import com.v2ray.ang.handler.DecoyAutoLock
+import com.v2ray.ang.handler.DecoyManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.ThemeManager
+import com.v2ray.ang.handler.shouldGateBehindDecoy
 import com.v2ray.ang.helper.CustomDividerItemDecoration
 import com.v2ray.ang.util.MyContextWrapper
 import com.v2ray.ang.util.Utils
@@ -41,8 +45,20 @@ abstract class BaseActivity : AppCompatActivity() {
     /** The ThemeManager generation this activity was themed with; see [onResume]. */
     private var themeGeneration = ThemeManager.generation
 
+    protected open val bypassDecoyGate: Boolean = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (shouldGateBehindDecoy(DecoyManager.isActive(), DecoyAutoLock.isUnlocked(), bypassDecoyGate)) {
+            val decoyIntent = Intent(this, DecoyCalculatorActivity::class.java).apply {
+                if (this@BaseActivity is UpdatesActivity) action = DecoyCalculatorActivity.ACTION_OPEN_UPDATES
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(decoyIntent)
+            finish()
+            return
+        }
 
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         if (!Utils.getDarkModeStatus(this)) {
