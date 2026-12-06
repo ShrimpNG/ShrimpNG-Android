@@ -674,6 +674,24 @@ object Utils {
         }
     }
 
+    internal fun formatYamlScalar(value: String): String {
+        if (value.none { it == '\n' || it == '\r' || it == '\u0000' || it.code < 0x20 }) {
+            return "'${value.replace("'", "''")}'"
+        }
+        val sb = StringBuilder(value.length + 8).append('"')
+        for (ch in value) {
+            when (ch) {
+                '\\' -> sb.append("\\\\")
+                '"' -> sb.append("\\\"")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> if (ch.code < 0x20) sb.append("\\u%04x".format(ch.code)) else sb.append(ch)
+            }
+        }
+        return sb.append('"').toString()
+    }
+
     /**
      * Format a timestamp (milliseconds since epoch) into a date string.
      * Returns empty string for null or non-positive timestamps.

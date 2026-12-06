@@ -1,6 +1,8 @@
 package com.v2ray.ang.handler
 
+import com.v2ray.ang.root.RootProxyManager
 import com.v2ray.ang.service.buildHevTunnelYaml
+import com.v2ray.ang.util.Utils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -54,5 +56,38 @@ class VpnMtuAndHevConfigTest {
         assertFalse(minimal.contains("ipv6:"))
         assertFalse(minimal.contains("log-file:"))
         assertTrue(minimal.contains("  log-level: info"))
+    }
+
+    @Test
+    fun `hev YAML configs escape newlines and quotes on a single line`() {
+        val payload = "pass'\nHEVCFG\n\"id\""
+        val scalar = Utils.formatYamlScalar(payload)
+        assertFalse(scalar.contains('\n'))
+        assertFalse(scalar.contains('\r'))
+        assertTrue(scalar.contains("\\nHEVCFG\\n"))
+
+        val vpnYaml = buildHevTunnelYaml(
+            mtu = 8500,
+            ipv4Client = "10.0.0.2",
+            ipv6Client = null,
+            socksPort = 10808,
+            socksUsername = "u\nr",
+            socksPassword = payload,
+            tcpTimeoutSec = 300,
+            udpTimeoutSec = 60,
+            hevLevel = null,
+        )
+        assertFalse(vpnYaml.lines().any { it.trim() == "HEVCFG" })
+        assertTrue(vpnYaml.contains("  username: \"u\\nr\""))
+
+        val rootYaml = RootProxyManager.buildHevConfigYaml(
+            mtu = 8500,
+            socksPort = 10808,
+            ipv6 = false,
+            socksUsername = "u\nr",
+            socksPassword = payload,
+        )
+        assertFalse(rootYaml.lines().any { it.trim() == "HEVCFG" })
+        assertTrue(rootYaml.contains("  password: $scalar"))
     }
 }

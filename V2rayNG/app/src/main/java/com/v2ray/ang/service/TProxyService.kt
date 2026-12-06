@@ -8,6 +8,7 @@ import com.v2ray.ang.handler.LogLevel
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.LogUtil
+import com.v2ray.ang.util.Utils
 import java.io.File
 
 internal fun buildHevTunnelYaml(
@@ -21,8 +22,6 @@ internal fun buildHevTunnelYaml(
     udpTimeoutSec: Int,
     hevLevel: String?,
 ): String {
-    val escapedSocksUsername = socksUsername?.replace("'", "''")
-    val escapedSocksPassword = socksPassword?.replace("'", "''")
     return buildString {
         appendLine("tunnel:")
         appendLine("  mtu: $mtu")
@@ -34,9 +33,9 @@ internal fun buildHevTunnelYaml(
         appendLine("  port: $socksPort")
         appendLine("  address: ${AppConfig.LOOPBACK}")
         appendLine("  udp: 'udp'")
-        if (escapedSocksUsername != null && escapedSocksPassword != null) {
-            appendLine("  username: '$escapedSocksUsername'")
-            appendLine("  password: '$escapedSocksPassword'")
+        if (socksUsername != null && socksPassword != null) {
+            appendLine("  username: ${Utils.formatYamlScalar(socksUsername)}")
+            appendLine("  password: ${Utils.formatYamlScalar(socksPassword)}")
         }
         appendLine("misc:")
         appendLine("  tcp-buffer-size: 65536")
