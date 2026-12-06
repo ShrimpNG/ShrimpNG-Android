@@ -35,6 +35,9 @@ import org.json.JSONObject
  * What it does not have, and why [CoreEngine] keeps Xray for those cases: WireGuard, Hysteria 1,
  * and the per-app inbound ports the root-mode firewall tells apps apart by.
  */
+internal fun shouldEnableFakeDns(localDnsEnabled: Boolean, fakeDnsEnabled: Boolean): Boolean =
+    localDnsEnabled && fakeDnsEnabled
+
 object RynetCore {
     /** The tun addresses the core's stack is built for (rv-android `TUN_V4`, and its v6 pair). */
     const val TUN_V4 = "172.19.0.1"
@@ -265,14 +268,16 @@ object RynetCore {
         put("routingMode", "subscription")
         put("serverDns", "auto")
         put("statsPath", statsFile(service).path)
-        put("fakeDnsPath", File(service.filesDir, "rynet.fakedns").path)
+        val fakeDns = shouldEnableFakeDns(
+            MmkvManager.decodeSettingsBool(AppConfig.PREF_LOCAL_DNS_ENABLED, false),
+            MmkvManager.decodeSettingsBool(AppConfig.PREF_FAKE_DNS_ENABLED, false),
+        )
+        if (fakeDns) {
+            put("fakeDnsPath", File(service.filesDir, "rynet.fakedns").path)
+        }
         put("systemDns", JSONArray(systemDns(service, null)))
         put("ipv4Only", !MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED, false))
-        put(
-            "fakeDns",
-            MmkvManager.decodeSettingsBool(AppConfig.PREF_LOCAL_DNS_ENABLED, false) &&
-                MmkvManager.decodeSettingsBool(AppConfig.PREF_FAKE_DNS_ENABLED, false)
-        )
+        put("fakeDns", fakeDns)
         if (proxy) {
             // What Xray's SOCKS inbound gets from the same settings (CoreConfigManager.configureInbounds).
             put("proxyPort", SettingsManager.getSocksPort())
