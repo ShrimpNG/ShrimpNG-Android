@@ -37,6 +37,18 @@ import java.util.Collections
 import java.util.Locale
 import kotlin.random.Random
 
+internal fun resolveEffectiveVpnMtu(
+    configuredMtu: Int,
+    isWireGuard: Boolean,
+    wireGuardMtu: Int? = null,
+): Int {
+    val clamped = configuredMtu.coerceIn(AppConfig.VPN_MTU_MIN, AppConfig.VPN_MTU_MAX)
+    if (!isWireGuard) return clamped
+    val wgCap = (wireGuardMtu ?: AppConfig.VPN_MTU_WIREGUARD)
+        .coerceIn(AppConfig.VPN_MTU_MIN, AppConfig.VPN_MTU_WIREGUARD)
+    return minOf(clamped, wgCap)
+}
+
 object SettingsManager {
 
     @Volatile
@@ -605,7 +617,13 @@ object SettingsManager {
      * Get the VPN MTU from settings, defaulting to AppConfig.VPN_MTU.
      */
     fun getVpnMtu(): Int {
-        return Utils.parseInt(MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_MTU), AppConfig.VPN_MTU)
+        val configured = Utils.parseInt(MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_MTU), AppConfig.VPN_MTU)
+        val selected = MmkvManager.getSelectServer()?.let { MmkvManager.decodeServerConfig(it) }
+        return resolveEffectiveVpnMtu(
+            configuredMtu = configured,
+            isWireGuard = selected?.configType == EConfigType.WIREGUARD,
+            wireGuardMtu = selected?.mtu,
+        )
     }
 
     /**
@@ -680,6 +698,12 @@ object SettingsManager {
         ensureDefaultValue(AppConfig.PREF_MODE, VPN)
         ensureDefaultValue(AppConfig.PREF_VPN_DNS, AppConfig.DNS_VPN)
         ensureDefaultValue(AppConfig.PREF_VPN_MTU, AppConfig.VPN_MTU.toString())
+        if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_VPN_MTU_DEFAULT_MIGRATED, false)) {
+            if (MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_MTU)?.trim() == AppConfig.VPN_MTU_LEGACY.toString()) {
+                MmkvManager.encodeSettings(AppConfig.PREF_VPN_MTU, AppConfig.VPN_MTU.toString())
+            }
+            MmkvManager.encodeSettings(AppConfig.PREF_VPN_MTU_DEFAULT_MIGRATED, true)
+        }
         ensureDefaultValue(AppConfig.PREF_SOCKS_PORT, AppConfig.PORT_SOCKS)
         ensureDefaultValue(AppConfig.PREF_REMOTE_DNS, AppConfig.DNS_PROXY)
         ensureDefaultValue(AppConfig.PREF_DOMESTIC_DNS, AppConfig.DNS_DIRECT)

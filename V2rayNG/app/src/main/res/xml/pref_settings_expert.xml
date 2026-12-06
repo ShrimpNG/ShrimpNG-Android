@@ -99,7 +99,7 @@
         <EditTextPreference
             android:inputType="number"
             android:key="pref_vpn_mtu"
-            android:summary="1500"
+            android:summary="8500"
             android:title="@string/title_pref_vpn_mtu" />
     </PreferenceCategory>
 

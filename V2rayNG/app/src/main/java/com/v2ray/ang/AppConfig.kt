@@ -38,6 +38,7 @@ object AppConfig {
     const val PREF_VPN_BYPASS_LAN = "pref_vpn_bypass_lan"
     const val PREF_VPN_INTERFACE_ADDRESS_CONFIG_INDEX = "pref_vpn_interface_address_config_index"
     const val PREF_VPN_MTU = "pref_vpn_mtu"
+    const val PREF_VPN_MTU_DEFAULT_MIGRATED = "pref_vpn_mtu_default_migrated"
     const val PREF_ROUTING_DOMAIN_STRATEGY = "pref_routing_domain_strategy"
     const val PREF_ROUTING_RULESET = "pref_routing_ruleset"
 
@@ -356,7 +357,11 @@ object AppConfig {
 
     /** Give a good name to this, IDK*/
     const val VPN = "VPN"
-    const val VPN_MTU = 1500
+    const val VPN_MTU = 8500
+    const val VPN_MTU_LEGACY = 1500
+    const val VPN_MTU_WIREGUARD = 1420
+    const val VPN_MTU_MIN = 1280
+    const val VPN_MTU_MAX = 65535
 
     /** Root (system-wide) mode runtime constants. */
     const val ROOT_RUNTIME_DIR = "root"
