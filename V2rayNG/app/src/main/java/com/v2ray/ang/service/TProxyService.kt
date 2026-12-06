@@ -10,6 +10,43 @@ import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.util.LogUtil
 import java.io.File
 
+internal fun buildHevTunnelYaml(
+    mtu: Int,
+    ipv4Client: String,
+    ipv6Client: String?,
+    socksPort: Int,
+    socksUsername: String?,
+    socksPassword: String?,
+    tcpTimeoutSec: Int,
+    udpTimeoutSec: Int,
+    hevLevel: String?,
+): String {
+    val escapedSocksUsername = socksUsername?.replace("'", "''")
+    val escapedSocksPassword = socksPassword?.replace("'", "''")
+    return buildString {
+        appendLine("tunnel:")
+        appendLine("  mtu: $mtu")
+        appendLine("  ipv4: $ipv4Client")
+        if (!ipv6Client.isNullOrBlank()) {
+            appendLine("  ipv6: '$ipv6Client'")
+        }
+        appendLine("socks5:")
+        appendLine("  port: $socksPort")
+        appendLine("  address: ${AppConfig.LOOPBACK}")
+        appendLine("  udp: 'udp'")
+        if (escapedSocksUsername != null && escapedSocksPassword != null) {
+            appendLine("  username: '$escapedSocksUsername'")
+            appendLine("  password: '$escapedSocksPassword'")
+        }
+        appendLine("misc:")
+        appendLine("  tcp-buffer-size: 65536")
+        appendLine("  tcp-read-write-timeout: ${tcpTimeoutSec * 1000}")
+        appendLine("  udp-read-write-timeout: ${udpTimeoutSec * 1000}")
+        appendLine("  log-level: ${hevLevel ?: "error"}")
+        if (hevLevel == null) appendLine("  log-file: /dev/null")
+    }
+}
+
 /**
  * Manages the tun2socks process that handles VPN traffic
  */
@@ -49,47 +86,25 @@ class TProxyService(
     }
 
     private fun buildConfig(): String {
-        val socksPort = SettingsManager.getSocksPort()
-        val socksUsername = SettingsManager.getSocksUsername()
-        val socksPassword = SettingsManager.getSocksPassword()
         val vpnConfig = SettingsManager.getCurrentVpnInterfaceAddressConfig()
-        val escapedSocksUsername = socksUsername?.replace("'", "''")
-        val escapedSocksPassword = socksPassword?.replace("'", "''")
-        return buildString {
-            appendLine("tunnel:")
-            appendLine("  mtu: ${SettingsManager.getVpnMtu()}")
-            appendLine("  ipv4: ${vpnConfig.ipv4Client}")
-
-            if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED)) {
-                appendLine("  ipv6: '${vpnConfig.ipv6Client}'")
-            }
-
-            appendLine("socks5:")
-            appendLine("  port: ${socksPort}")
-            appendLine("  address: ${AppConfig.LOOPBACK}")
-            appendLine("  udp: 'udp'")
-            if (escapedSocksUsername != null && escapedSocksPassword != null) {
-                appendLine("  username: '${escapedSocksUsername}'")
-                appendLine("  password: '${escapedSocksPassword}'")
-            }
-
-            // Read-write timeout settings
-            val timeoutSetting = MmkvManager.decodeSettingsString(AppConfig.PREF_HEV_TUNNEL_RW_TIMEOUT) ?: AppConfig.HEVTUN_RW_TIMEOUT
-            val parts = timeoutSetting.split(",")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-            val tcpTimeout = parts.getOrNull(0)?.toIntOrNull() ?: 300
-            val udpTimeout = parts.getOrNull(1)?.toIntOrNull() ?: 60
-
-            appendLine("misc:")
-            appendLine("  tcp-read-write-timeout: ${tcpTimeout * 1000}")
-            appendLine("  udp-read-write-timeout: ${udpTimeout * 1000}")
-            // Follows the one log level on the Logs screen; it used to be a developer setting of its
-            // own, which left the tunnel at debug — a line per socket event — whatever Logs said.
-            val hevLevel = LogLevel.hevTunnelLevel()
-            appendLine("  log-level: ${hevLevel ?: "error"}")
-            if (hevLevel == null) appendLine("  log-file: /dev/null")
-        }
+        val ipv6Client = if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED)) vpnConfig.ipv6Client else null
+        val timeoutSetting = MmkvManager.decodeSettingsString(AppConfig.PREF_HEV_TUNNEL_RW_TIMEOUT) ?: AppConfig.HEVTUN_RW_TIMEOUT
+        val parts = timeoutSetting.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val tcpTimeout = parts.getOrNull(0)?.toIntOrNull() ?: 300
+        val udpTimeout = parts.getOrNull(1)?.toIntOrNull() ?: 60
+        return buildHevTunnelYaml(
+            mtu = SettingsManager.getVpnMtu(),
+            ipv4Client = vpnConfig.ipv4Client,
+            ipv6Client = ipv6Client,
+            socksPort = SettingsManager.getSocksPort(),
+            socksUsername = SettingsManager.getSocksUsername(),
+            socksPassword = SettingsManager.getSocksPassword(),
+            tcpTimeoutSec = tcpTimeout,
+            udpTimeoutSec = udpTimeout,
+            hevLevel = LogLevel.hevTunnelLevel(),
+        )
     }
 
     /**
