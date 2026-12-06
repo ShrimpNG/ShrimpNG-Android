@@ -58,6 +58,14 @@ jobs:
           fileName: 'shrimpng-release.jks'
           encodedString: ${{ secrets.KEYSTORE_BASE64 }}
 
+      - name: Run unit tests
+        if: matrix.abi == 'arm64-v8a'
+        run: |
+          cd "$GITHUB_WORKSPACE/V2rayNG"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          ./gradlew --no-daemon testPlaystoreDebugUnitTest
+
       - name: Build
         env:
           ABI: ${{ matrix.abi }}
